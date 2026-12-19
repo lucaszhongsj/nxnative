@@ -22,6 +22,7 @@ static uint8_t *test_section(const struct mach_header_64 *mh, const char *seg, c
 #include "../hle.c"
 #include "../loader.c"
 #undef getsectiondata
+void mtl_present_picture(uint32_t w, uint32_t h) { (void)w; (void)h; }   // loader.c: picture rectangle in a window holding every shape; no renderer here
 
 struct dm_flags g_flag;
 uint64_t unimpl_stubs[MAX_STUB];
