@@ -87,7 +87,7 @@ final class EdenManifest {
     let derived:[String:[String:Any]]
     let expressions:[String:EdenExpression]
     let widgets:[String:[EdenWidgetTemplate]]
-    let footerWidgets:[String:ClosedRange<Int>]
+    let dockWidgets:[String:ClosedRange<Int>]
     let actions:[String:[String:Any]]
     let pageBinds:[[String:Any]]
     let enforce:[[String:Any]]
@@ -118,9 +118,9 @@ final class EdenManifest {
                   first<=last else { return nil }
             return first...last
         }
-        footerWidgets=dockWidgets
         // Only immutable manifest templates are expanded here. Live visibility,
         // geometry, counts and input authorization are still evaluated per frame.
+        self.dockWidgets=dockWidgets
         widgets=pages.mapValues { page in
             let pageID=page["id"] as? String ?? ""
             let dock=dockWidgets[pageID]
@@ -296,7 +296,7 @@ struct EdenFrame {
         return Self.rectangle(spec["rect"])
     }
     func sections(_ nodes:[EdenNode]) -> (body:[EdenNode], footer:[EdenNode]) {
-        let dock=bindings.manifest.footerWidgets[page]
+        let dock=bindings.manifest.dockWidgets[page]
         var body:[EdenNode]=[],footer:[EdenNode]=[]
         for n in nodes {
             if dock?.contains(n.id/256) ?? (n.rect.minY>=960) {footer.append(n)}
@@ -330,7 +330,6 @@ struct EdenFrame {
         // simplified-Chinese flavor when the game's language has not come through yet.
         return folders[language]?[key] ?? folders["CNzh"]?[key] ?? folders["USen"]?[key] ?? key
     }
-    func hit(_ point:CGPoint)->EdenNode? {nodes.reversed().first{$0.contains(point) && (!$0.action.isEmpty || $0.draggable || $0.kind=="map" || $0.data["input_block"] as? Bool==true)}}
 }
 
 // Body and navigation have independent transforms so navigation always stays at the bottom.
@@ -349,9 +348,7 @@ struct EdenSurfaceLayout {
         navScale=shared.nav_scale;navOffset=shared.nav_offset
     }
     func bodyArtwork(_ nodes:[EdenNode], _ f:EdenFrame) -> (background:EdenNode?, content:[EdenNode]) {
-        let background = nodes.first {
-            $0.kind == "image" && $0.rect == CGRect(x:0,y:0,width:CGFloat(f.canvasWidth),height:CGFloat(f.canvasHeight))
-        }
+        let background=f.wallpaperNode
         // The wallpaper is painted once. Alternate themes supply their outer
         // panel and its shadow separately from the widgets within the page.
         let content=nodes.filter { node in
@@ -404,7 +401,7 @@ struct EdenSurfaceLayout {
     private var queue:[String]=[],nextImage=0
     private let requestLimit=2
     private var retry:Task<Void,Never>?
-    private var retryAt:Date?,retryGeneration=0
+    private var retryAt:Date?
     init(){cache.totalCostLimit=96*1024*1024;cache.countLimit=1024}
     deinit { retry?.cancel() }
     func get(_ key:String)->CGImage? {visible[key] ?? cache.object(forKey:key as NSString)}
@@ -420,7 +417,7 @@ struct EdenSurfaceLayout {
         cache.removeObject(forKey:key as NSString)
         visible[key]=image;visibleBytes+=image.bytesPerRow*image.height;updateBudget()
     }
-    private func cancelRetry() {retryGeneration+=1;retry?.cancel();retry=nil;retryAt=nil}
+    private func cancelRetry() {retry?.cancel();retry=nil;retryAt=nil}
     func suspend() {
         requested=[];queue=[];nextImage=0;cancelRetry()
         let parked=visible;visible=[:];visibleBytes=0;updateBudget()
@@ -428,6 +425,9 @@ struct EdenSurfaceLayout {
         failed.removeAll();attempts.removeAll()
     }
     func trim() { requested=[];queue=[];nextImage=0;cancelRetry();visible.removeAll();visibleBytes=0;cache.removeAllObjects();updateBudget();failed.removeAll();attempts.removeAll();epoch+=1 }
+    // A missing asset retries with a backoff (2^n seconds, capped at 30): one task per state change
+    // is enough, because request/suspend/trim always cancel it first and the task re-enters
+    // loadAvailable, which re-arms through this same path.
     private func retryMissing(_ model:CompanionModel) {
         let deadlines=failed.compactMap { key,time -> Date? in
             guard !pending.contains(key) else{return nil}
@@ -435,14 +435,12 @@ struct EdenSurfaceLayout {
         }
         guard model.presented,pending.count<requestLimit,let deadline=deadlines.min() else{cancelRetry();return}
         if let scheduled=retryAt,scheduled<=deadline{return}
-        // A newly missing asset may need an earlier retry than an older failure.
-        // Superseded tasks must not clear a newer request's scheduler state.
         cancelRetry();retryAt=deadline
-        let generation=retryGeneration
         let delay=max(0.05,deadline.timeIntervalSinceNow)
         retry=Task { @MainActor [weak self,weak model] in
             do { try await Task.sleep(for:.seconds(delay)) } catch {return}
-            guard !Task.isCancelled,let self,let model,self.retryGeneration==generation else{return};self.retry=nil;self.retryAt=nil
+            guard !Task.isCancelled,let self,let model else{return}
+            self.retry=nil;self.retryAt=nil
             if model.presented {self.nextImage=0;self.loadAvailable(model)}
         }
     }
@@ -508,7 +506,6 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
     @State private var local:[String:Double]=["@sel:res":-1,"@map_sel:hit":-1,"@flag:theme":Double(UserDefaults.standard.integer(forKey:"DmCompanionTheme"))]
     @State private var dragging:EdenNode?
     @State private var dragPoint=CGPoint.zero
-    @State private var dragToken=""
     @State private var startScroll:Double=0
     @State private var mapZoom:Double=1
     @State private var pinchStart:Double=1
@@ -520,10 +517,10 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
     @State private var gestureController:Bool?
     @State private var dragStarted=false
     @State private var dragSequence=0
+    @State private var scrollResets:[String:Double]=[:]
     // The manifest's swipe: armed under a finger on a widget with an on_swipe action, direction
     // locked at the 12-point tap slop, fired at the lift inside the 600 ms window.
     @State private var swipeArmed=false
-    @State private var swipeStart=CGPoint.zero
     @State private var swipeTime=Date()
     @State private var swipeAxis=0
     @State private var swipeWidget:EdenNode?
@@ -600,7 +597,21 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
         let top=map.rect.height/2-(hi[1]-(y0+y1)/2)*sy,bottom=map.rect.height/2-(lo[1]-(y0+y1)/2)*sy
         return CGSize(width:min(-left,max(map.rect.width-right,proposed.width)),height:min(-top,max(map.rect.height-bottom,proposed.height)))
     }
-    private func renderNodes(_ f:EdenFrame)->[EdenNode] {var a:[EdenNode]=[];for n in f.nodes {if n.kind=="map"{a.append(contentsOf:mapNodes(n,f))};a.append(n)};return a}
+    // One local pocket shortcut beside the official bag UI (the module implements the command;
+    // the official manifest leaves it out): "Sort pockets", shown while writes are allowed and
+    // the module is not busy, in the right column clear of the official pocket's bin disc.
+    private func extraNodes(_ f:EdenFrame)->[EdenNode] {
+        guard f.page=="bag",model.number("bag.can_write") != 0,model.number("bag.busy") == 0 else{return []}
+        let text=companionText("Sort pockets")
+        let units=text.reduce(0.0){$0 + (($1.unicodeScalars.first?.value ?? 0) > 0x2E80 ? 1.0 : 0.55)}
+        let width=min(160,max(140,units*20+56))
+        let r=CGRect(x:1120+max(0,f.canvasWidth-1240)-width/2,y:875,width:width,height:64)
+        return [
+            EdenNode(id:901020,data:["type":"image","src":"module:acnh/ui/capsule?w=\(Int(r.width))&h=\(Int(r.height))&c=fff1c3","on_tap":"apple.sort"],rect:r,clip:nil),
+            EdenNode(id:901021,data:["type":"label","text":text,"text_scale":4,"color":"#FF746144","align":"center"],rect:CGRect(x:r.midX,y:r.midY-10,width:0,height:0),clip:nil)
+        ]
+    }
+    private func renderNodes(_ f:EdenFrame)->[EdenNode] {var a:[EdenNode]=[];for n in f.nodes {if n.kind=="map"{a.append(contentsOf:mapNodes(n,f))};a.append(n)};a+=extraNodes(f);return a}
     private func assetKeys(_ nodes:[EdenNode],_ f:EdenFrame,wallpaper:String?)->[String] {
         var keys=wallpaper.map { [$0] } ?? []
         var labels:[String]=[]
@@ -653,13 +664,17 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
             var c=context;c.opacity=0.87;c.draw(Image(decorative:im,scale:1),in:CGRect(x:dragPoint.x-dragging.rect.width*0.6,y:dragPoint.y-dragging.rect.height*0.6,width:dragging.rect.width*1.2,height:dragging.rect.height*1.2))
         }
     }
+    // A widget's payload is a number or a binding reference ($bag.sel, $ring.0.slot, $equip.slot).
+    private func resolvedPayload(_ n:EdenNode,_ f:EdenFrame)->Int {
+        if let s=n.data["payload"] as? String,s.hasPrefix("$"){return Int(f.bindings.number(String(s.dropFirst())))}
+        return n.payload
+    }
     private func action(_ n:EdenNode,_ f:EdenFrame) {
         if n.data["input_block"] as? Bool==true && n.action.isEmpty{return}
-        let name=n.action,payload=n.payload
+        let name=n.action,payload=resolvedPayload(n,f)
         if name=="fac_pick"{local["@map_sel:hit"]=Double(payload);mapZoom=1;pinchStart=1;mapPan = .zero}
-        if name.hasPrefix("crit_"){local["@scroll:crit"]=0}
-        if name.hasPrefix("diy_"){local["@scroll:diy"]=0}
         if let group=n.data["select_group"] as? String {local["@sel:"+group]=Double(payload)}
+        if name=="apple.sort" { model.action("bag_sort",0);return }
         guard let d=manifest.actions[name] else{return}
         if let enabled=d["enabled_bind"] as? String,f.bindings.number(enabled)==0{return}
         // enforce_gate: a point's value above its max refuses every action (the write drive's one-press-at-a-time gate).
@@ -701,10 +716,9 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
              ($0.data["on_swipe_right"] as? String)?.isEmpty == false)
         }
     }
-    private func armSwipe(_ start:CGPoint,_ nodes:[EdenNode],_ f:EdenFrame) {
+    private func armSwipe(_ start:CGPoint,_ nodes:[EdenNode]) {
         swipeWidget=swipeHit(start,nodes)
         swipeArmed=swipeWidget != nil
-        swipeStart=start
         swipeTime=Date()
         swipeAxis=0
     }
@@ -723,13 +737,11 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
         else if axis==2 && hasVertical { swipeAxis=2 }
         else { swipeArmed=false;swipeWidget=nil }
     }
-    private func swipeLocked()->Bool { swipeAxis != 0 }
     // A vertical swipe never fires over a scroll region that can scroll: the drag owns the gesture there.
     private func fireSwipe(_ g:DragGesture.Value,_ layout:EdenSurfaceLayout,_ f:EdenFrame)->Bool {
         guard swipeArmed,let w=swipeWidget,swipeAxis != 0 else { return false }
-        let distance=layout.bodyDistance(g.translation)
         let px=(w.data["swipe_px"] as? NSNumber)?.doubleValue ?? 60
-        let canvasDistance=distance*(swipeAxis==1 ? abs(g.translation.width):abs(g.translation.height))/max(1,layout.bodyDistance(g.translation))
+        let canvasDistance=abs(swipeAxis==1 ? g.translation.width:g.translation.height)/layout.bodyScale
         guard canvasDistance>=px,Date().timeIntervalSince(swipeTime)<0.6 else { return false }
         let dx=g.translation.width,dy=g.translation.height
         let name:String?
@@ -738,7 +750,7 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
         swipeArmed=false;swipeWidget=nil
         guard let name,!name.isEmpty else { return false }
         haptic(manifest.haptics["swipe"] as? String ?? "light")
-        runAction(name,payload:w.payload,f:f)
+        action(EdenNode(id:-2,data:["on_tap":name,"payload":w.data["payload"] ?? String(w.payload)],rect:w.rect,clip:nil),f)
         return true
     }
     // A hold arms on the widget's own on_hold, or an on_hold widget drawn above a draggable one.
@@ -755,31 +767,17 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
             guard self.dragStarted,abs(self.dragPoint.x)<1,abs(self.dragPoint.y)<1 else { return }
             self.holdFired=true
             self.haptic(self.manifest.haptics["hold"] as? String ?? "heavy")
-            self.runAction(name,payload:0,f:f)
+            self.action(EdenNode(id:-3,data:["on_tap":name],rect:n.rect,clip:nil),f)
         }
     }
     private func cancelHold() {
         holdTask?.cancel();holdTask=nil
     }
-    // Action dispatch for gestures that carry no widget (a swipe's name is its action entry).
-    private func runAction(_ name:String,payload:Int,f:EdenFrame) {
-        guard let d=manifest.actions[name] else{return}
-        if let enabled=d["enabled_bind"] as? String,f.bindings.number(enabled)==0{return}
-        let argument=(d["argument"] as? String)=="$payload" ? payload:Int(f.bindings.value(d["argument"]))
-        switch d["kind"] as? String {
-        case "module":
-            let a=d["action"] as? String ?? ""
-            if a=="ui_open",let page=CompanionPage(rawValue:argument){model.select(page);local["ui.page"]=Double(argument)}
-            else {model.action(a,argument)}
-        case "flag":let flag=d["flag"] as? String ?? "";let v=(d["value"] as? String)=="$payload" ? Double(payload):f.bindings.value(d["value"]);local["@flag:"+flag]=v;if flag=="theme"{UserDefaults.standard.set(Int(v),forKey:"DmCompanionTheme")}
-        case "button":model.action("host.press."+(d["button"] as? String ?? "a").lowercased(),120)
-        default:break
-        }
-    }
     private func gestureHit(_ point:CGPoint,_ nodes:[EdenNode],_ f:EdenFrame)->EdenNode? {
-        guard let top=nodes.reversed().first(where:{$0.contains(point) && (!$0.action.isEmpty || $0.draggable || $0.kind=="map" || $0.data["input_block"] as? Bool==true)}) else{return nil}
-        if let id=top.data["id"] as? String,id.hasPrefix("bag_slot_"),let source=nodes.reversed().first(where:{$0.draggable && $0.data["id"] as? String==id && $0.contains(point)}){return source}
-        if top.action=="fac_pick",let map=f.nodes.first(where:{$0.kind=="map" && $0.contains(point)}){return map}
+        let top=nodes.reversed().first(where:{$0.contains(point) && (!$0.action.isEmpty || $0.draggable || $0.kind=="map" || $0.data["input_block"] as? Bool==true)})
+        // A drag takes the topmost draggable widget under the finger even when an action target is drawn above it.
+        if top?.data["input_block"] as? Bool != true,let drag=nodes.reversed().first(where:{$0.contains(point) && $0.draggable}){return drag}
+        if top?.action=="fac_pick",let map=f.nodes.first(where:{$0.kind=="map" && $0.contains(point)}){return map}
         return top
     }
     private func accessibleNodes(_ nodes:[EdenNode])->[EdenNode] {
@@ -835,11 +833,6 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
 
             }
             .background(edenColor(manifest.root["background"],"#FF000000"))
-            // The page binds' fade transition (§3.8): a page change re-runs the fade from 0 to 1 over duration_ms.
-            .opacity(model.pageFade)
-            .animation(.linear(duration:Double(model.pageFadeMs)/1000),value:model.pageFade)
-            .onChange(of:model.pageId){_ in model.pageFade=0;withAnimation(.linear(duration:Double(model.pageFadeMs)/1000)){model.pageFade=1}}
-            .onAppear{model.pageFade=1}
             .contentShape(layout.touchShape)
             .gesture(DragGesture(minimumDistance:0).updating($dragTouch){_,active,_ in active=true}.onChanged{g in
                 let inNav=layout.navControls.contains(g.startLocation)
@@ -852,7 +845,6 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
                     dragStarted = true
                     dragSequence &+= 1
                     dragging=gestureHit(start,bodyNodes,f)
-                    dragToken=dragging.map{model.pocketToken($0.payload)} ?? ""
                     startPan=mapPan
                     holdFired=false
                     if let scroll=f.scrolls.first(where:{f.scrollRect($0).contains(start)}),
@@ -860,7 +852,7 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
                         startScroll=min(EdenFrame.scrollLimit(scroll,f.bindings),
                                         max(0,local["@scroll:"+id] ?? 0))
                     }
-                    armSwipe(start,bodyNodes,f)
+                    armSwipe(start,bodyNodes)
                     armHold(dragging,f)
                 }
                 let distance=layout.bodyDistance(g.translation)
@@ -889,9 +881,10 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
                 if holdFired { return }
                 if fireSwipe(g,layout,f) { return }
                 if distance>12,let source=dragging,source.draggable {
-                    if inBody,let target=bodyNodes.reversed().first(where:{$0.contains(p) && $0.data["drop_action"] != nil}) {
-                        if let name=target.data["drop_action"] as? String,name.hasPrefix("bag.drop."),let slot=Int(name.dropFirst(9)),source.payload<40{_ = model.movePocket(from:source.payload,to:slot,expected:dragToken)}
-                        else {var data=target.data;data["on_tap"]=data["drop_action"];data["payload"]=String(source.payload);action(EdenNode(id:target.id,data:data,rect:target.rect,clip:target.clip),f)}
+                    if inBody,let target=bodyNodes.reversed().first(where:{$0.contains(p) && $0.data["drop_action"] != nil}),
+                       let drop=target.data["drop_action"] as? String {
+                        var data=target.data;data["on_tap"]=drop;data["payload"]=String(resolvedPayload(source,f))
+                        action(EdenNode(id:target.id,data:data,rect:target.rect,clip:target.clip),f)
                     }
                 } else if distance<=12 {
                     if inFooter && layout.navControls.contains(g.startLocation){tap(layout.tapPoint(g.location),navNodes,f)}
@@ -915,6 +908,8 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
             }
             #endif
         }
+        .onChange(of:scrollResetSignature){_ in applyScrollResets()}
+        .onAppear{applyScrollResets()}
         .onChange(of:dragTouch){active in
             guard !active else { return }
             let sequence = dragSequence
@@ -925,18 +920,37 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
         }
         .onChange(of:dragTouch || pinchTouch){active in if !active{endInteraction()}}
         .onChange(of:model.page){_ in clearDrag()}
-        .onDisappear{clearDrag();endInteraction();model.action("bag_cancel",0)}
+        .onDisappear{clearDrag();endInteraction()}
+    }
+    // The manifest's scroll regions declare reset_bind: a bound value whose change returns the
+    // list to its top. Evaluated on every poll change; the first value only seeds the record.
+    private var scrollResetSignature:String {
+        var parts:[String]=[]
+        for page in manifest.pages.values {
+            for spec in (page["scrolls"] as? [[String:Any]] ?? []) {
+                guard let id=spec["id"] as? String,let bind=spec["reset_bind"] as? String else { continue }
+                parts.append("\(id)=\((model.values[bind] as? NSNumber)?.doubleValue ?? 0)")
+            }
+        }
+        return parts.joined(separator:";")
+    }
+    private func applyScrollResets() {
+        for page in manifest.pages.values {
+            for spec in (page["scrolls"] as? [[String:Any]] ?? []) {
+                guard let id=spec["id"] as? String,let bind=spec["reset_bind"] as? String else { continue }
+                let v=(model.values[bind] as? NSNumber)?.doubleValue ?? 0
+                if let seen=scrollResets[id],seen != v { local["@scroll:"+id]=0 }
+                scrollResets[id]=v
+            }
+        }
     }
     private func clearDrag() {
         dragStarted = false
         dragging = nil
         dragPoint = .zero
-        dragToken = ""
     }
     private func accessibilityLabel(_ n:EdenNode,_ f:EdenFrame)->String {
         if n.action.hasPrefix("tab."),let p=["tab.map":CompanionPage.map,"tab.bag":.bag,"tab.critters":.critters,"tab.diy":.diy,"tab.today":.today,"tab.phone":.phone][n.action]{return p.title}
-        if let id=n.data["id"] as? String,id.hasPrefix("bag_slot_"),let slot=Int(id.dropFirst(9)){let title=model.text("bag.\(slot).name");return "\(slot+1): \(title.isEmpty ? companionText("Empty slot"):title)"}
-        if n.action=="bag_sel"{return "\(n.payload+1): \(model.text("bag.\(n.payload).name",companionText("Pockets")))"}
         if n.action=="res_sel"{return model.text("res.\(n.payload).name",String(format:companionText("Resident %ld"),n.payload+1))}
         return n.action
     }
