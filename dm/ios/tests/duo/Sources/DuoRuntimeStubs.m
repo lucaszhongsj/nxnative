@@ -1,4 +1,5 @@
 #import <GameController/GameController.h>
+#import <UIKit/UIKit.h>
 #import "DuoHarnessRuntime.h"
 #include "dm.h"
 #include "dm_input.h"
@@ -146,3 +147,14 @@ void dm_lan_discovery_stop(void) {}
 int save_sync_flush(int timeout_ms) { (void)timeout_ms; return 1; }
 int front_web_touch(void) { return 0; }
 void dm_session_events_end_boot_failed(void) {}
+
+// The harness links front_ios.m but no SwiftUI companion: the production root still asks for the band's view, and an empty one stands in for it.
+void dm_companion_host_ready(void) {}
+void *dm_companion_view_controller(void) {
+    UIViewController *vc = [UIViewController new];
+    vc.view.backgroundColor = UIColor.clearColor;
+    return (__bridge_retained void *)vc;
+}
+void dm_companion_ui_state(int physical, int presented) { (void)physical; (void)presented; }
+void dm_companion_ui_dock_insets(double left, double right, double bottom) { (void)left; (void)right; (void)bottom; }
+void dm_companion_background_state(int on) { (void)on; }
