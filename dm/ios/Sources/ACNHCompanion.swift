@@ -27,8 +27,6 @@ enum CompanionPage: Int, CaseIterable {
     @Published var values: [String: Any] = [:]
     @Published var page = CompanionPage.map
     @Published var pageId = "waiting"        // the page_binds' page name: also the special pages (waiting, version, error, title)
-    @Published var pageFade: Double = 0      // the page bind's fade transition: 0 at rest, rising to 1 after a page change
-    @Published var pageFadeMs = 160          // the current page bind's duration_ms
     private var pendingPage: CompanionPage?   // a pick the adapter has not confirmed yet: its page's keys are not in the snapshot until it does
     // The manifest's page_binds (§3.8), read from the same bundle source the renderer's EdenManifest loads:
     // a point's value picks the page, and a page change fades over the bind's duration_ms.
@@ -41,7 +39,6 @@ enum CompanionPage: Int, CaseIterable {
         }
         return []
     }()
-    private var pendingPageId: String?       // the same pick, as the page_binds name (kept until the adapter confirms it)
     @Published var externalController = false
     @Published var dockInsets = EdgeInsets()
     @Published private(set) var presented = true
@@ -86,7 +83,6 @@ enum CompanionPage: Int, CaseIterable {
         // drawing the new page would show empty fields.
         if let pending = pendingPage, (next["ui.page"] as? NSNumber)?.intValue == pending.rawValue {
             pendingPage = nil
-            pendingPageId = nil
             if page != pending { page = pending; schedulePolling() }
         }
         applyPageBinds(next)
@@ -97,11 +93,11 @@ enum CompanionPage: Int, CaseIterable {
         guard !pageBinds.isEmpty else { return }
         // A local page pick (a tab tap) owns the page until the adapter reports it: the snapshot
         // still carries the old ui.page, which must not pull the panel back to the old page.
-        if pendingPageId != nil { return }
+        if pendingPage != nil { return }
         // The binds point at derived values too (ui.pg = scene.title ? 9 : acnh.ready ? ui.page : 0):
         // evaluate them through the same derived table the renderer uses, not raw snapshot keys.
         let b=EdenBindings(snapshot,["@flag:theme":Double(UserDefaults.standard.integer(forKey:"DmCompanionTheme"))],EdenManifest.shared)
-        var target:String?, targetMs=160
+        var target:String?
         // Several binds can hold at once (a failed module reads as build_ok 0 and module_error 1):
         // the later entry wins, the way the runtime's edge order lands on the newest state.
         for bind in pageBinds {
@@ -111,11 +107,8 @@ enum CompanionPage: Int, CaseIterable {
             if let ready=bind["ready_bind"] as? String, b.number(ready) == 0 { continue }
             guard let when=bind["when_equal"] as? [String:Any], let name=when["page"] as? String else { continue }
             target=name
-            targetMs=(when["duration_ms"] as? NSNumber)?.intValue ?? 160
         }
         guard let target, target != pageId else { return }
-        pageFadeMs=targetMs
-        pageFade=0
         pageId=target
         let mapped:[String:Int]=["map":1,"bag":2,"critters":3,"diy":4,"today":5,"phone":6]
         if let np=(mapped[target]).flatMap({CompanionPage(rawValue:$0)}) {
@@ -127,7 +120,6 @@ enum CompanionPage: Int, CaseIterable {
         }
     }
     func visible(_ value: Bool) {
-        if !value && page == .bag { action("bag_cancel", 0) }
         presented=value
         if let native { dm_companion_engine_set_visible(native, value) }
         schedulePolling();if value {poll()}
@@ -139,24 +131,10 @@ enum CompanionPage: Int, CaseIterable {
         if self.presented != presented { visible(presented) }
     }
     func select(_ next: CompanionPage) {
-        if page == .bag && next != .bag { action("bag_cancel", 0) }
         pendingPage = next
-        pendingPageId=["map","bag","critters","diy","today","phone"][next.rawValue-1]
         action("ui_open", next.rawValue);schedulePolling();poll()
     }
     func action(_ name: String, _ value: Int) { send(name, Int64(value)) }
-    func pocketToken(_ slot: Int) -> String { text("bag.\(slot).token") }
-    private func validToken(_ token: String) -> Bool { token.utf8.count == 16 && token.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
-    func movePocket(from: Int, to: Int, expected: String) -> Bool {
-        let fresh = read()
-        let slots = min(40, max(0, (fresh["bag.slots"] as? NSNumber)?.intValue ?? 0))
-        guard from >= 0, to >= 0, from < slots, to < slots,
-              (fresh["bag.can_write"] as? NSNumber)?.boolValue == true,
-              (fresh["bag.busy"] as? NSNumber)?.boolValue != true,
-              validToken(expected), fresh["bag.\(from).token"] as? String == expected,
-              let target = fresh["bag.\(to).token"] as? String, validToken(target) else { return false }
-        send("bag_move_checked_" + expected + "_" + target, Int64(from * 64 + to));return true
-    }
     func text(_ key: String, _ fallback: String = "") -> String {
         let value = values[key] as? String ?? fallback
         // The native text sits beside decoded app/item icons. Nintendo's private icon
@@ -164,7 +142,6 @@ enum CompanionPage: Int, CaseIterable {
         return String(String.UnicodeScalarView(value.unicodeScalars.filter { $0.properties.generalCategory != .privateUse }))
     }
     func number(_ key: String) -> Int { (values[key] as? NSNumber)?.intValue ?? 0 }
-    func count(_ key: String, max limit: Int = 1000) -> Int { min(max(0, number(key)), limit) }
     var ready: Bool { number("acnh.ready") != 0 }
 }
 
