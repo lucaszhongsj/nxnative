@@ -157,3 +157,4 @@ void *dm_companion_view_controller(void) {
 }
 void dm_companion_ui_state(int physical, int presented) { (void)physical; (void)presented; }
 void dm_companion_ui_dock_insets(double left, double right, double bottom) { (void)left; (void)right; (void)bottom; }
+void dm_picture_shape_request(float aspect, uint32_t px_w, uint32_t px_h) { (void)aspect; (void)px_w; (void)px_h; }   // the host's loader.c is not linked here

@@ -97,6 +97,7 @@ static UILabel *front_ios_fps_label(void);
 }
 @end
 static void tv_attach(void);
+static UIWindow *g_tv;   // the TV scene's window while one shows the picture (tv_attach)
 
 @interface DmRootView : UIView
 @end
@@ -126,6 +127,8 @@ static void tv_attach(void);
 @property (nonatomic) CGFloat pictureScale, pictureX, pictureY;
 @property (nonatomic) BOOL partiallyOpen;   // an iPhone Duo's hinge half open (UIHingeInteraction, iOS 27.1)
 @property (nonatomic) NSInteger hingeStatus;
+@property (nonatomic) BOOL shapeAuto;   // the picture follows the phone turning (dm_picture_shape_request)
+@property (nonatomic) uint32_t lastShapeX1000, lastPixelW, lastPixelH;   // the shape (x1000) and view pixels last requested
 @property (nonatomic, copy) NSString *layoutLog;   // the last layout line logged
 #if __has_include(<UIKit/UIHingeInteraction.h>)
 - (void)hingeChanged:(UIHinge *)hinge API_AVAILABLE(ios(27.1));
@@ -214,6 +217,24 @@ static void launcher_done(void) { [g_root startGame]; }
     front_hud_env();   // apply the Play selection before the device check and game view (GitHub issue #840)
     const char *dev = front_ios_device_check();
     if (dev) { dm_session_events_end_boot_failed(); [self showHint:[NSString stringWithFormat:@"This device is not supported.\n%s", dev]]; return; }   // the host does not start
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+    {   // Picture shape requested by the front end: a 19.5:9 phone asks for the upper half's shape standing up (0.92) and its wide shape lying down (2.17).
+        // The host carries the shape into the game and the present reports it back through front_picture_shape, which lays the views out.
+        CGSize sz = self.view.window ? self.view.window.bounds.size : UIScreen.mainScreen.bounds.size;
+        UIWindowScene *scene = self.view.window.windowScene;
+        BOOL portrait = scene ? UIInterfaceOrientationIsPortrait(scene.interfaceOrientation) : sz.height > sz.width;
+        if (!portrait && sz.width < sz.height) sz = CGSizeMake(sz.height, sz.width);
+        if (portrait && sz.width > sz.height) sz = CGSizeMake(sz.height, sz.width);
+        float r = dm_picture_shape_auto(sz);
+        if (r > 0) {
+            CGFloat sc = self.view.window ? self.view.window.screen.nativeScale : UIScreen.mainScreen.nativeScale;
+            uint32_t pw = (uint32_t)(sz.width * sc), ph = (uint32_t)(sz.height * sc);
+            self.shapeAuto = YES; self.lastShapeX1000 = (uint32_t)(r * 1000); self.lastPixelW = pw; self.lastPixelH = ph;
+            dm_picture_shape_request(r, pw, ph);
+            LOG("front end: picture shape auto: window %.0fx%.0f points (%s) -> %.3f, %ux%u pixels", sz.width, sz.height, portrait ? "standing" : "lying down", r, pw, ph);
+        }
+    }
+#endif
     dm_rotation_set(NULL);   // the launcher's pick (Play put it in the environment), a saved one with DM_LAUNCHER=0, or an env file's
     const char *custom = getenv("DM_VIEWPORT_CUSTOM");
     self.customPicture = custom && atoi(custom) != 0;
@@ -256,6 +277,16 @@ static void launcher_done(void) { [g_root startGame]; }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect b = self.view.bounds; if (!self.game) return;
+    if (self.shapeAuto && !g_tv) {   // the picture takes the area's shape now (a phone that turned); the host applies it at the game's frame boundary
+        float a = dm_picture_shape_auto(b.size);
+        CGFloat sc = self.view.window ? self.view.window.screen.nativeScale : UIScreen.mainScreen.nativeScale;
+        uint32_t pw = (uint32_t)(b.size.width * sc), ph = (uint32_t)(b.size.height * sc), ax = (uint32_t)(a * 1000);
+        if (a > 0 && (ax != self.lastShapeX1000 || pw != self.lastPixelW || ph != self.lastPixelH)) {
+            self.lastShapeX1000 = ax; self.lastPixelW = pw; self.lastPixelH = ph;
+            dm_picture_shape_request(a, pw, ph);
+            LOG("front end: shape auto follows the view: %.4f, %ux%u pixels", a, pw, ph);
+        }
+    }
     CGRect division = CGRectNull;   // an iPhone Duo's fold, as UIKit reports it (iOS 27.1)
     NSMutableArray<NSString *> *regionLog = [NSMutableArray array];
 #if __has_include(<UIKit/UIHingeInteraction.h>)
@@ -300,10 +331,12 @@ static void launcher_done(void) { [g_root startGame]; }
         }
     }
 #endif
-    if (self.fps) {   // the top row's free stretch: right of DmGamepad.m's L3 key (102 + 17 of its units from the safe edge), level with − / + (22 units down); u is its unit
+    if (self.fps) {   // the top row's free stretch: right of DmGamepad.m's L3 key (130 of its units), level with − / + and the menu gear (dm_gamepad_top_row_y)
         CGRect s = CGRectIntersection(layout.controls, UIEdgeInsetsInsetRect(b, gameInsets));
         CGFloat u = layout.separated ? MIN(MIN(s.size.height / 430.0, s.size.width / 700.0), 1.3) : MIN(b.size.height / 430.0, 1.3);
-        self.fps.frame = CGRectMake(floor(CGRectGetMinX(s) + 130 * u), floor(CGRectGetMinY(s) + 22 * u - 11), 64, 22);
+        CGFloat rowY = CGRectGetMinY(s) + 22 * u;
+        if (layout.separated) rowY = dm_gamepad_top_row_y(self.pad, rowY);
+        self.fps.frame = CGRectMake(floor(CGRectGetMinX(s) + 130 * u), floor(rowY - 11), 64, 22);
     }
 }
 #if DM_COMPANION
@@ -380,7 +413,7 @@ void dm_rotation_set(const char *value) {
 - (void)viewDidLoad { [super viewDidLoad]; self.view.backgroundColor = UIColor.blackColor; }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; for (UIView *v in self.view.subviews) v.frame = dm_aspect_fit(self.view.bounds, g_picture_aspect); }
 @end
-static UIWindow *g_tv; static int g_tv_mode_was = -1;
+static int g_tv_mode_was = -1;
 static void tv_attach(void) {
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
     // at most 1080p: the game renders 1080p docked, and a 4K drawable only adds an upscale and a 4K stream (an AirPlay TV showed black, the GPU went from 15 to 60 ms a frame).

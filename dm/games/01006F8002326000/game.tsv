@@ -17,6 +17,8 @@ ipa	AnimalCrossingNewHorizons.ipa
 app_category	public.app-category.simulation-games
 # the virtual gamepad starts in the 3D layout: the D-pad holds the tool ring and the right stick turns the camera
 pad_layout	full
+# the standing phone's two-row portrait pad (the unified gamepad in two rows in the band; iPad and landscape keep the single row)
+portrait_pad	spaced
 
 # ---- Versions ----
 # only the merged 3.0.3 copy is extracted; the base game's own build IDs are added when needed
@@ -45,3 +47,9 @@ mem_used	0x7a00000
 # ---- Shader split (shader_split.py; BNSH in bfsha / sharcb / ptcl / bgsh, in zstd and Yaz0 SARC files, and main) ----
 shader_groups	/Shader/=shader /System/=system /Effect/=effect /Model/=model /Layout/=layout /Swkbd/=swkbd
 shader_note	Animal Crossing: New Horizons shaders
+
+# ---- Picture shape ----
+# The game's own adaptive view adapter (patches.py, view.s, duo_anchor.c) renders the picture in the shape the front end requests
+# (dm_picture_shape_request): a phone standing up (upper half, 0.92) or lying down (2.17), changing while the game runs inside a window
+# that holds every shape.
+picture_follow	on
