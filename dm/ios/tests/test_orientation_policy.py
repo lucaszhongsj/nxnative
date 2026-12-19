@@ -20,6 +20,17 @@ class OrientationPolicyTests(unittest.TestCase):
                     self.assertEqual(set(re.findall(r"- (\w+)", match[1])), expected)
             self.assertNotIn("UIRequiresFullScreen:", source)
 
+    def test_portrait_is_the_companion_profiles_choice(self):
+        # A profile with companion.json adds the phone's Portrait to the generated Info.plist (after xcodegen writes it);
+        # every other game keeps the template's landscape contract.
+        source = (IOS / "tools/build_ipa.sh").read_text()
+        match = re.search(
+            r'if \[ -f "\$GD/companion\.json" \]; then\n'
+            r'  if ! plutil -extract UISupportedInterfaceOrientations json -o - Gen/Info\.plist[^\n]*\n'
+            r'    plutil -insert UISupportedInterfaceOrientations\.0 -string UIInterfaceOrientationPortrait -- Gen/Info\.plist', source)
+        assert match is not None, "build_ipa.sh: the phone's Portrait must be added only for a companion.json profile"
+        self.assertLess(source.index("xcodegen generate"), match.start(), "Portrait must be inserted after xcodegen generates Info.plist")
+
 
 if __name__ == "__main__":
     unittest.main()
