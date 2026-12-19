@@ -317,8 +317,10 @@ int dm_exl_view_remove(uint64_t dst, uint64_t src, uint64_t size);
 void dm_exl_sync_all(void);
 void dm_mods_report(void);   // once in main after preload joins (main.c): the mods the run starts with, as "mods:" lines (hle_mods.c), which scripts/bug_report.py reads
 void dm_guest_heap_range(uint64_t *base, size_t *open_len);   // hle_svc.c: the guest heap's base and opened length (guest addresses), 0 / 0 when none
+int dm_guest_heap_readable(uint64_t addr, size_t len);   // hle_svc.c: a hole-free read of this span is possible right now (no lock: the caller re-checks on each access)
 int dm_guest_heap_read(uint64_t addr, void *out, size_t len);    // hle_svc.c: hole-free guest heap read for the cheat VM (under the memory lock); 0 = ok, 1 = a byte outside the opened span
 int dm_guest_heap_write(uint64_t addr, const void *src, size_t len);   // hle_svc.c: hole-free guest heap write (the dirty tracking sees it first)
+int dm_guest_transaction(int (*body)(void *), void *context);   // hle_thread.c: suspend the guest threads, run body, resume; 0 when called from a guest thread or the thread lock is held
 // Virtual amiibo (hle_sdk16.c): put a raw NTAG215 dump (.bin) on the host's virtual NFC reader, or remove it
 int dm_amiibo_scan(const char *path);            // 1 when loaded onto the reader, 0 when the file is not a raw amiibo dump, -1 when another amiibo is currently active
 void dm_amiibo_remove(void);                     // Take the amiibo off the reader (signals deactivate if found/mounted)
