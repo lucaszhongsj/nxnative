@@ -513,7 +513,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (b >= B_LEFT ? !self.dpadOn : (isClick(b) && !self.stickClicksOn));
     _ring.hidden = _knob.hidden = _tap || !self.leftStickOn;
     [CATransaction commit];
-    [self updateCompanionBackground];
+    [self updateCompanionVisibility];
 }
 - (BOOL)tapMode { return _tap; }
 - (void)setTapMode:(BOOL)on {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
@@ -557,7 +557,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     [self reset];   // A finger held across a pose change must not leave a key or game touch stuck.
     _layout = layout;
     [self setNeedsLayout];
-    [self updateCompanionBackground];
+    [self updateCompanionVisibility];
 }
 - (CGRect)safe { return CGRectIntersection(_layout.controls, UIEdgeInsetsInsetRect(self.bounds, dm_game_safe_insets(self.bounds, self.safeAreaInsets, _layout.topSafeOnly))); }
 - (CGRect)corner { if (_layout.separated) return self.safe; UIEdgeInsets i = self.safeAreaInsets; i.left *= K_CORNER_IN; i.right *= K_CORNER_IN; return UIEdgeInsetsInsetRect(self.bounds, i); }   // the rectangle the bottom-corner controls use
@@ -962,15 +962,15 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
     _controls.hidden = hidden;
     if (hidden && !_tap) [self reset];
     [self setNeedsLayout];   // recheck the movable gear against visible/hidden controls
-    [self updateCompanionBackground];
+    [self updateCompanionVisibility];
     [self.superview setNeedsLayout];   // the root view lays out again so the companion hears about a controller
 }
 - (BOOL)controllerConnected { return _padConnected; }
-// The band keeps its wallpaper alone while the touch layout floats the pad over it (front_ios.m). Weak, so a build without the
-// renderer links the pad all the same.
-extern void dm_companion_ui_background(int on) __attribute__((weak));
-- (void)updateCompanionBackground {
-    if (dm_companion_ui_background) dm_companion_ui_background(!_tap && !_padOff && _layout.separated);
+// The pad's layout or Tap mode changed: the root lays out again so the companion shows only in Tap mode (front_ios.m).
+// Weak, so a build without the renderer links the pad all the same.
+extern void dm_companion_ui_layout_changed(void) __attribute__((weak));
+- (void)updateCompanionVisibility {
+    if (dm_companion_ui_layout_changed) dm_companion_ui_layout_changed();
 }
 - (BOOL)keyboardAllowed {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;

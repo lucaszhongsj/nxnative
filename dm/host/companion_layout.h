@@ -37,9 +37,10 @@ static inline dm_companion_surface_layout dm_companion_surface_make_safe(CGSize 
     const int standing=size.height>size.width;
     if(standing){
         // The bar is the canvas's own dock row: 114 of the canvas's 1082 points (968 body + 114
-        // dock, which overlap by 2) scale with the body, so the bar keeps the ratio the page was
-        // authored with. The home indicator's strip is added below it; the bar's background and
-        // hit area still run to the screen's foot.
+        // dock, which overlap by 2: the art's top edge sits at 966 and the canvas foot at 1080)
+        // scale with the body, so the bar keeps the ratio the page was authored with. The home
+        // indicator's strip is added below it; the bar's background and hit area still run to
+        // the screen's foot.
         CGFloat scale=fmax(.001,fmin(size.width/canvas,(size.height-bottom)/1082.0));
         CGFloat nav_top=fmax(0,size.height-bottom-114*scale),nav_height=size.height-nav_top;
         p.body=CGRectMake(0,0,size.width,size.height);

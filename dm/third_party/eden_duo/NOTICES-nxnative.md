@@ -5,14 +5,15 @@ integration from AnimalDuo 1.3 (application build 3.0.76), brought up to the
 Animal Crossing: New Horizons companion 1.0.1 (tag
 `animal-crossing-new-horizons-1.0.1`, commit `50a087bf`): `acnh_tex.cpp/.h`
 include its array-layer decode (`BntxDecodeLayer`, `BntxLayers`) and the
-interface manifest carries its 4:3 wide canvas (`canvas_wide` 1440x1080 and the
-`rect_alt` rectangles). nxnative keeps its adapted manifest geometry (the
-114-point dock bar, the reflowed phone page and the omitted DIY background
-cards) and the wide rectangles were regenerated for it with the 1.0.1
-`tools/acnh/add_wide_layout.py` rules, adjusted for the local dock and phone
-layout. The edits listed below are retained. Its own provenance, component
-licenses and historical modification notices are in `NOTICES.txt`; the exact
-upstream commits are in `UPSTREAM.json`.
+interface manifest and flavor files are the 1.0.1 originals without local
+edits (the default 1240x1080 canvas, the 102-point dock bar, the authored
+phone and DIY pages, and the 4:3 wide canvas `canvas_wide` 1440x1080 with its
+`rect_alt` rectangles, exactly as the 1.0.1 package ships them). The iPhone
+portrait adaptation lives in the renderer's scaling layer
+(`companion_layout.h`, `EdenCompanion.swift`) only: it never rewrites the
+manifest's data. The edits listed below are retained. Its own provenance,
+component licenses and historical modification notices are in `NOTICES.txt`;
+the exact upstream commits are in `UPSTREAM.json`.
 
 Original component licenses:
 
