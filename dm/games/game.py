@@ -252,6 +252,8 @@ def header_one(g):
     om = g.get('op_mode', 'console')   # the operation mode reported at start (hle_oe.c dm_opmode; DM_OPMODE overrides): console = docked, handheld = touch screen in use (Super Mario Galaxy's pointer)
     if om not in ('console', 'handheld'): sys.exit(f'{g.id}: op_mode must be console or handheld: {om}')
     if pl == 'touch' and om != 'handheld': sys.exit(f'{g.id}: pad_layout touch needs op_mode handheld (the touch screen reaches the game only in handheld mode)')
+    pp = g.get('portrait_pad', '')   # the standing phone's pad: empty (the default, the first generation's single row) or spaced (two rows for the unified gamepad)
+    if pp not in ('', 'spaced'): sys.exit(f'{g.id}: portrait_pad must be empty or spaced: {pp}')
     pm = g.get('perf_mode', 'follow')   # the performance mode reported (hle_oe.c): follow = the operation mode's (Boost docked, Normal handheld), boost = Boost always
     if pm not in ('follow', 'boost'): sys.exit(f'{g.id}: perf_mode must be follow or boost: {pm}')
     pf = g.get('picture_follow', 'off')   # the game's profile follows the runtime picture shape reported by the front end, with stubs that adapt its rendering: off / on
@@ -303,6 +305,7 @@ def header_one(g):
          *([f'#define DM_GAME_SHARED_FONT_TTF {int(sf == "ttf")}'] if g.get('shared_font', '') else []),   # without the key the host decides by the SDK version (hle_sdk16.c)
          f'#define DM_GAME_PICTURE_SHAPE_FOLLOW {int(pf == "on")}',   # stubs that follow the runtime picture shape (dm_picture_shape_request): off / on
          f'#define DM_GAME_PAD_LAYOUT {("simple", "full", "touch").index(pl)}',
+         f'#define DM_GAME_PORTRAIT_PAD {0 if not pp else 1}',   # the iPhone's standing portrait pad: 0 = first generation, 1 = two-row (portrait_pad spaced)
          f'#define DM_GAME_OPMODE {int(om == "console")}',
          f'#define DM_GAME_PERF_BOOST {int(pm == "boost")}',
          f'#define DM_GAME_SHADER_KEY_SKIP_OFF {sko:#x}', f'#define DM_GAME_SHADER_KEY_SKIP_LEN {skl:#x}',

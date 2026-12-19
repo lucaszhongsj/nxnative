@@ -114,6 +114,44 @@ static inline BOOL dm_game_touch_begins(DmLayout l, CGPoint p) {
     return !CGRectIsEmpty(l.game) && (!(l.separated || l.customPicture) || CGRectContainsPoint(l.game, p));
 }
 
+// ---- A standing phone's two-row pad ----
+// A portrait split lays the unified gamepad out in two rows in the band: the left stick and the ABXY diamond in the upper one, the D-pad and the
+// drawn right stick in the lower one, each in a column at a quarter and three quarters of the band's width. The rows sit at 50 % and 80 % of the
+// band, and the lower one moves a further 2.5 % down on the later generation; the columns mirror about the middle.
+#define DM_PAD_PORTRAIT_ROW_TOP 0.50
+#define DM_PAD_PORTRAIT_ROW_LOW 0.80
+#define DM_PAD_PORTRAIT_LOW_SHIFT 0.025
+#define DM_PAD_PORTRAIT_COL_LEFT 0.25
+#define DM_PAD_PORTRAIT_COL_RIGHT 0.75
+// The later generation draws every gap between neighbouring keys at DM_PAD_PORTRAIT_GAP_U: the shoulders, the stick clicks, the ABXY keys and the
+// D-pad's arms, with the keys a quarter larger than the overlay's and the right stick drawn at the D-pad's reach.
+#define DM_PAD_SPLIT_SCALE 1.25
+#define DM_PAD_STICK_R_U 77
+#define DM_PAD_PORTRAIT_GAP_U 14.2   // between neighbouring keys (10 points on a 390-wide standing phone at u = 0.704)
+#define DM_PAD_DPAD_ARM_RATIO (17.0 / 48.0)
+#define DM_PAD_DPAD_SCALE 0.85       // the D-pad's arm against the stick's ring
+typedef struct { CGFloat faceGap, faceR, dpadR, armW, armIn; } DmPadPortraitSizes;   // in u
+static inline DmPadPortraitSizes dm_pad_portrait_sizes(void) {
+    CGFloat dpadR = DM_PAD_DPAD_SCALE * DM_PAD_STICK_R_U;
+    return (DmPadPortraitSizes){50, 27, dpadR, dpadR * DM_PAD_DPAD_ARM_RATIO, DM_PAD_PORTRAIT_GAP_U / M_SQRT2};
+}
+// The unit of that pad, in the same measure as the landscape's (1 = 430 points tall): the gap between the two rows, so every phone gets the largest
+// size its rows allow. The upper row reaches down with the diamond's lower key (the stick's ring when that is larger) and the lower one up with the
+// D-pad's arm or the right stick's ring; the band's width only has to keep the two columns apart.
+static inline CGFloat dm_pad_portrait_unit(CGRect band) {
+    CGFloat rows = (DM_PAD_PORTRAIT_ROW_LOW - DM_PAD_PORTRAIT_ROW_TOP) * band.size.height;
+    CGFloat byRows = (rows - 8) / (2 * DM_PAD_STICK_R_U);
+    CGFloat byWidth = band.size.width * 0.5 / (2 * DM_PAD_STICK_R_U);
+    return MAX(0, MIN(MIN(byRows, MIN(band.size.height / 430.0, 1.3)), MIN(byWidth, 1.3)));
+}
+static inline CGPoint dm_pad_portrait_row(CGRect band, BOOL lower) {
+    CGFloat share = lower ? DM_PAD_PORTRAIT_ROW_LOW + DM_PAD_PORTRAIT_LOW_SHIFT : DM_PAD_PORTRAIT_ROW_TOP;
+    return CGPointMake(0, CGRectGetMinY(band) + band.size.height * share);
+}
+// The shoulders sit in from the edge and down from the band's top by this share of the band.
+#define DM_PAD_PORTRAIT_SHOULDER_SHIFT 0.025
+static inline CGPoint dm_pad_portrait_column(CGRect band, BOOL right) { return CGPointMake(CGRectGetMinX(band) + band.size.width * (right ? DM_PAD_PORTRAIT_COL_RIGHT : DM_PAD_PORTRAIT_COL_LEFT), 0); }
+
 // A point in the view as the game's touch screen sees it: normalized on the game rectangle. Clamped to [0, 0.999].
 static inline CGPoint dm_game_touch_point(CGRect game, CGPoint p) {
     CGFloat w = game.size.width, h = game.size.height;
@@ -123,6 +161,7 @@ static inline CGPoint dm_game_touch_point(CGRect game, CGPoint p) {
 
 UIView *dm_gamepad_view(CGRect frame);
 void dm_gamepad_arrange(UIView *view, DmLayout layout);
+CGFloat dm_gamepad_top_row_y(UIView *view, CGFloat otherwise);   // the two-row pad's top row centre line (− / +, the menu gear), else `otherwise` (front_ios.m places the frame-rate counter)
 void dm_gamepad_reset(void);
 void dm_gamepad_opmode_changed(void);   // the console mode changed (the in-game menu, a TV): the Tap layout exists only in handheld mode
 
