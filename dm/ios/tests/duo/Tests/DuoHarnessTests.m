@@ -474,8 +474,8 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
 }
 
 - (void)testCompanionBarKeepsTheCanvasDockRatio {
-    // A standing phone's bar is the canvas's own dock row (114 of 968 body + 114 dock) plus the home
-    // indicator's strip, so the panel keeps the ratio its pages were authored with.
+    // A standing phone's bar is the canvas's own dock row (114 of 968 body + 114 dock, overlapping by
+    // 2) plus the home indicator's strip, so the panel keeps the ratio its pages were authored with.
     dm_companion_surface_layout phone = dm_companion_surface_make_safe(CGSizeMake(393, 426), 0, (dm_companion_dock_insets){0, 0, 34}, 1240);
     XCTAssertEqualWithAccuracy(phone.nav_scale, 393.0 / 1240.0, 0.0005);
     XCTAssertEqualWithAccuracy(phone.footer.size.height, 114 * (393.0 / 1240.0) + 34, 0.6);
@@ -536,6 +536,30 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     XCTAssertEqualWithAccuracy(wide.body_offset.x + 720 * wide.body_scale, CGRectGetMidX(wide.content), 0.6, @"The wide canvas's middle (720) stays centred");
 }
 
+- (void)testCompanionPanelShowsOnlyInTapMode {
+    UIViewController *root = [self harnessRootViewController];
+    XCTAssertNotNil(root);
+    for (UIGestureRecognizer *g in root.view.gestureRecognizers) {
+        XCTAssertFalse([g isKindOfClass:UILongPressGestureRecognizer.class], @"No home-bar long press: Tap mode is the trigger");
+    }
+    UIView *companion = [root valueForKey:@"companion"];
+    XCTAssertNotNil(companion);
+    [root.view layoutIfNeeded];
+    BOOL split = !CGRectIsEmpty(companion.frame);
+    XCTAssertFalse(dm_pad_tap());
+    XCTAssertTrue(companion.hidden, @"A 3D layout hides the companion entirely");
+    dm_pad_tap_set(true);
+    [root.view layoutIfNeeded];
+    XCTAssertEqual(companion.hidden, !split, @"Tap mode shows the companion wherever a split gives it a band");
+    if (split) {
+        XCTAssertEqualWithAccuracy(companion.frame.size.width, root.view.bounds.size.width, 0.001, @"The band spans the screen width");
+        XCTAssertEqualWithAccuracy(CGRectGetMaxY(companion.frame), CGRectGetMaxY(root.view.bounds), 0.001, @"The band reaches the screen foot");
+    }
+    dm_pad_tap_set(false);
+    [root.view layoutIfNeeded];
+    XCTAssertTrue(companion.hidden, @"Leaving Tap mode hides the companion again");
+}
+
 - (void)testProductionRootPutsTheCompanionUnderThePadAndOutOfItsWay {
     UIViewController *root = [self harnessRootViewController];
     XCTAssertNotNil(root);
@@ -563,7 +587,7 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     BOOL partiallyOpen = [[root valueForKey:@"partiallyOpen"] boolValue];
     BOOL duo = [[root valueForKey:@"hingeStatus"] integerValue] != 0 || !CGRectIsNull(division);
     DmLayout layout = dm_layout(b, dm_game_safe_insets(b, root.view.safeAreaInsets, duo), partiallyOpen, division, DM_PICTURE_16_9);
-    XCTAssertEqual(companion.hidden, !layout.separated, @"The panel is shown only where a split gives it a band");
+    XCTAssertEqual(companion.hidden, !(layout.separated && dm_pad_tap()), @"The panel is shown only in Tap mode where a split gives it a band");
     if (layout.separated) {
         XCTAssertTrue(DuoRectsMatch(companion.frame, layout.controls), @"The panel takes the band under the picture: %@", NSStringFromCGRect(companion.frame));
         XCTAssertLessThanOrEqual(CGRectGetMaxY(game.frame), CGRectGetMinY(companion.frame), @"The picture stays above the panel");

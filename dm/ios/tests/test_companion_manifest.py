@@ -1,4 +1,5 @@
-"""Companion 1.0.1 manifest: the wide canvas and its rect_alt rectangles, and the generated interface."""
+"""Companion 1.0.1 manifest: the package's originals (dock 102, the authored phone and DIY
+pages, and the wide canvas with its rect_alt rectangles), and the generated interface."""
 import json
 from pathlib import Path
 import sys
@@ -29,31 +30,29 @@ class CompanionManifestTests(unittest.TestCase):
                 self.assertTrue(all(isinstance(v, (int, float)) for v in w['rect_alt']))
                 self.assertNotEqual(w['rect_alt'], w['rect'])
             counts[page['id']] = sum(1 for w in page['widgets'] if 'rect_alt' in w)
-        self.assertEqual(counts, {'waiting': 36, 'map': 38, 'bag': 1553, 'critters': 38, 'diy': 37,
-                                  'today': 91, 'phone': 190, 'version': 19, 'error': 11, 'title': 6})
+        self.assertEqual(counts, {'waiting': 36, 'map': 38, 'bag': 1553, 'critters': 38, 'diy': 39,
+                                  'today': 91, 'phone': 186, 'version': 19, 'error': 11, 'title': 6})
 
-    def test_local_layout_keeps_its_dock_phone_and_diy_shapes_on_the_wide_canvas(self):
+    def test_the_101_package_keeps_its_authored_dock_phone_and_diy_pages(self):
         page = lambda pid: next(p for p in self.manifest['pages'] if p['id'] == pid)
         for pid in ('map', 'bag', 'critters', 'diy', 'today', 'phone'):
             docks = [w for w in page(pid)['widgets'] if w.get('src', '').startswith('module:acnh/ui/dock?')]
             self.assertEqual(len(docks), 2, pid)
             for dock in docks:
-                self.assertEqual((dock['rect'][2], dock['rect'][3]), (1224, 114))
-                self.assertEqual(dock['rect_alt'], [dock['rect'][0], dock['rect'][1], 1424, 114])
-        tabs = page('map')['widgets']
-        self.assertEqual(next(w for w in tabs if w.get('id') == 'tab_0')['rect_alt'], [16, 970, 234, 102])
-        self.assertEqual(next(w for w in tabs if w.get('id') == 'tab_5')['rect_alt'], [1190, 970, 234, 102])
+                self.assertEqual((dock['rect'][2], dock['rect'][3]), (1224, 102))
         phone = page('phone')['widgets']
-        card = next(w for w in phone if w.get('src', '').startswith('module:acnh/ui/card?w=1338'))
-        self.assertEqual(card['rect_alt'], [card['rect'][0], card['rect'][1], card['rect'][2] + 200, card['rect'][3]])
-        theme3 = next(w for w in phone if w.get('on_tap') == 'theme.3')
-        self.assertEqual(theme3['rect_alt'][0], theme3['rect'][0] + 200)
-        theme1 = next(w for w in phone if w.get('on_tap') == 'theme.1')
-        self.assertEqual(theme1['rect_alt'][0], theme1['rect'][0] + 67)
-        diy = page('diy')['widgets']
-        self.assertEqual(len(diy), 837)
-        self.assertFalse(any(w.get('src', '').startswith(('module:acnh/ui/card?w=1216', 'module:acnh/ui/panel/diy'))
-                             for w in diy))
+        frames = [w for w in phone if str(w.get('src', '')).startswith('module:acnh/ui/phone/frame?')]
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(frames[0]['rect'], [139, 24, 961, 940])
+        self.assertEqual(frames[1]['rect'], [139, 16, 961, 940])
+        self.assertEqual(len(page('diy')['widgets']), 839)
+        # The two theme background cards the earlier local layout dropped are back.
+        cards = [w for w in page('diy')['widgets']
+                 if str(w.get('src', '')).startswith(('module:acnh/ui/card?w=1216', 'module:acnh/ui/panel/diy'))]
+        self.assertEqual(len(cards), 2)
+        waiting = page('waiting')['widgets']
+        self.assertTrue(any(w.get('src_names') and w['src_names'][0] == 'module:acnh/bg/0/diy'
+                            for w in waiting))
 
     def test_generated_interface_carries_the_wide_canvas(self):
         out = gen_companion.generate(VENDOR)

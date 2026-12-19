@@ -37,16 +37,14 @@ void dm_gamepad_inactive(void);
 extern void *dm_companion_view_controller(void);
 void dm_companion_ui_state(int physical, int presented);   // ACNHCompanion.swift: controller in use, band's presentation
 void dm_companion_ui_dock_insets(double left, double right, double bottom);   // the band's parts under the safe area
-extern void dm_companion_background_state(int on);
 #endif
 
-// DmGamepad.m: a 3D layout floats the pad over the band, so the band keeps only its wallpaper until Tap comes back. Always
-// defined, so a build without the renderer still links the pad.
-void dm_companion_ui_background(int on) {
+static void companion_tap_changed(void);
+// DmGamepad.m: the pad was laid out or Tap mode switched. The root lays out again so the companion shows only in Tap mode
+// (a 3D layout hides it entirely). Always defined, so a build without the renderer still links the pad.
+void dm_companion_ui_layout_changed(void) {
 #if DM_COMPANION
-    dm_companion_background_state(on);
-#else
-    (void)on;
+    companion_tap_changed();
 #endif
 }
 
@@ -118,7 +116,7 @@ static void tv_attach(void);
 
 @interface DmRootVC : UIViewController
 @property (nonatomic, strong) DmGameView *game;
-@property (nonatomic, strong) UIView *companion;   // under the pad, in the band a split gives it (DmLayout.h dm_layout): what the game's own screens cannot show there
+@property (nonatomic, strong) UIView *companion;   // under the pad, in the band a split gives it (DmLayout.h dm_layout): shown in Tap mode only
 @property (nonatomic, strong) UIViewController *companionVC;   // owns the SwiftUI companion; the view alone would let the controller go
 @property (nonatomic, strong) UIView *pad;
 @property (nonatomic, strong) UILabel *fps;
@@ -136,6 +134,7 @@ static void tv_attach(void);
 - (void)showFPS:(BOOL)on;
 @end
 static DmRootVC *g_root;
+static void companion_tap_changed(void) { if (g_root) [g_root.view setNeedsLayout]; }
 static CGFloat picture_number(const char *value, CGFloat fallback) {
     if (!value || !*value) return fallback;
     char *end;
@@ -230,9 +229,9 @@ static void launcher_done(void) { [g_root startGame]; }
     else if (front_ios_hud_enabled_from_saved_choice()) g_layer.developerHUDProperties = @{@"mode": @"disabled"};   // the launcher switched off a HUD enabled by the saved choice
     dm_haptics_apple_init();
 #if DM_COMPANION
-    // The band under the picture in a split (DmLayout.h dm_layout): the SwiftUI companion's view, with the pad floating over it. Hidden while
-    // there is no split: the picture takes the whole view and the pad's own background is all there is. The companion takes its own touches; the pad keeps
-    // the ones that land on a key (DmGamepad.m hitTest).
+    // The band under the picture in a split (DmLayout.h dm_layout): the SwiftUI companion's view. Hidden while there is no split or
+    // the layout is not Tap (a 3D pad hides it entirely): only Tap mode shows the panel. The companion takes its own touches; the
+    // pad keeps the ones that land on a key (DmGamepad.m hitTest).
     UIViewController *companionVC = (__bridge_transfer UIViewController *)dm_companion_view_controller();
     self.companionVC = companionVC;
     self.companion = companionVC.view;
@@ -276,8 +275,9 @@ static void launcher_done(void) { [g_root startGame]; }
         layout = dm_layout_custom_picture(layout, b, self.pictureScale, self.pictureX, self.pictureY);
     if (!onTV) self.game.frame = layout.game;
 #if DM_COMPANION
+    // Only Tap mode shows the companion: a 3D pad hides it entirely (the band keeps no wallpaper of its own).
     self.companion.frame = layout.separated ? layout.controls : CGRectZero;
-    self.companion.hidden = !layout.separated;
+    self.companion.hidden = !layout.separated || !dm_pad_tap();
 #endif
     layout.topSafeOnly = duoPortrait;
     NSString *line = [NSString stringWithFormat:@"%@, hinge %ld%s, divisions %@, picture %@, controls %@", onTV ? @"pad only (picture on the TV)" : layout.separated ? @"split" : layout.customPicture ? @"overlay, Custom" : @"overlay",
@@ -288,7 +288,7 @@ static void launcher_done(void) { [g_root startGame]; }
 #if DM_COMPANION
     if (self.companionVC) {   // the renderer follows the band's presentation (and stops sampling while it is hidden), and lays its content out of the safe area
         BOOL physical = dm_gamepad_controller_connected();
-        BOOL presented = layout.separated && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        BOOL presented = layout.separated && dm_pad_tap() && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
         dm_companion_ui_state(physical, presented);
         if (layout.separated) {
             CGRect safe = UIEdgeInsetsInsetRect(b, self.view.safeAreaInsets);
@@ -312,7 +312,7 @@ static void launcher_done(void) { [g_root startGame]; }
     BOOL physical = dm_gamepad_controller_connected();
     // The notification says which transition happened: applicationState may still read Active when WillResignActive arrives.
     BOOL active = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
-    dm_companion_ui_state(physical, active && !self.companion.hidden);
+    dm_companion_ui_state(physical, active && dm_pad_tap() && !CGRectIsEmpty(self.companion.frame));
     [self.view setNeedsLayout];
 }
 #endif

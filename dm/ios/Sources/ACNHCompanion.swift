@@ -26,8 +26,22 @@ enum CompanionPage: Int, CaseIterable {
 @MainActor final class CompanionModel: ObservableObject {
     @Published var values: [String: Any] = [:]
     @Published var page = CompanionPage.map
+    @Published var pageId = "waiting"        // the page_binds' page name: also the special pages (waiting, version, error, title)
+    @Published var pageFade: Double = 0      // the page bind's fade transition: 0 at rest, rising to 1 after a page change
+    @Published var pageFadeMs = 160          // the current page bind's duration_ms
     private var pendingPage: CompanionPage?   // a pick the adapter has not confirmed yet: its page's keys are not in the snapshot until it does
-    @Published var backgroundOnly = false   // a 3D layout: the band shows its wallpaper alone, the pad floating over it
+    // The manifest's page_binds (§3.8), read from the same bundle source the renderer's EdenManifest loads:
+    // a point's value picks the page, and a page change fades over the bind's duration_ms.
+    private let pageBinds:[[String:Any]] = {
+        for b in [Bundle(for:CompanionModel.self),Bundle.main] {
+            guard let u=b.url(forResource:"companion-ui",withExtension:"json",subdirectory:"dm"),
+                  let root=(try? JSONSerialization.jsonObject(with:Data(contentsOf:u)) as? [String:Any]) ?? nil,
+                  let binds=root["page_binds"] as? [[String:Any]] else { continue }
+            return binds
+        }
+        return []
+    }()
+    private var pendingPageId: String?       // the same pick, as the page_binds name (kept until the adapter confirms it)
     @Published var externalController = false
     @Published var dockInsets = EdgeInsets()
     @Published private(set) var presented = true
@@ -72,7 +86,44 @@ enum CompanionPage: Int, CaseIterable {
         // drawing the new page would show empty fields.
         if let pending = pendingPage, (next["ui.page"] as? NSNumber)?.intValue == pending.rawValue {
             pendingPage = nil
+            pendingPageId = nil
             if page != pending { page = pending; schedulePolling() }
+        }
+        applyPageBinds(next)
+    }
+    // The manifest's page_binds: each point's value picks the page; a change fades the surface in
+    // over the bind's duration_ms (§3.8). ready_bind keeps a not-yet-ready module on its bind's page.
+    private func applyPageBinds(_ snapshot:[String: Any]) {
+        guard !pageBinds.isEmpty else { return }
+        // A local page pick (a tab tap) owns the page until the adapter reports it: the snapshot
+        // still carries the old ui.page, which must not pull the panel back to the old page.
+        if pendingPageId != nil { return }
+        // The binds point at derived values too (ui.pg = scene.title ? 9 : acnh.ready ? ui.page : 0):
+        // evaluate them through the same derived table the renderer uses, not raw snapshot keys.
+        let b=EdenBindings(snapshot,["@flag:theme":Double(UserDefaults.standard.integer(forKey:"DmCompanionTheme"))],EdenManifest.shared)
+        var target:String?, targetMs=160
+        // Several binds can hold at once (a failed module reads as build_ok 0 and module_error 1):
+        // the later entry wins, the way the runtime's edge order lands on the newest state.
+        for bind in pageBinds {
+            guard let point=bind["point"] as? String,
+                  let equals=(bind["equals"] as? NSNumber)?.doubleValue else { continue }
+            guard b.number(point) == equals else { continue }
+            if let ready=bind["ready_bind"] as? String, b.number(ready) == 0 { continue }
+            guard let when=bind["when_equal"] as? [String:Any], let name=when["page"] as? String else { continue }
+            target=name
+            targetMs=(when["duration_ms"] as? NSNumber)?.intValue ?? 160
+        }
+        guard let target, target != pageId else { return }
+        pageFadeMs=targetMs
+        pageFade=0
+        pageId=target
+        let mapped:[String:Int]=["map":1,"bag":2,"critters":3,"diy":4,"today":5,"phone":6]
+        if let np=(mapped[target]).flatMap({CompanionPage(rawValue:$0)}) {
+            if page != np { page=np; schedulePolling() }
+        } else {
+            // A special page (waiting, version, error, title): the renderer draws it from
+            // the manifest by pageId; the polling interval stays at its resting cadence.
+            schedulePolling()
         }
     }
     func visible(_ value: Bool) {
@@ -87,7 +138,12 @@ enum CompanionPage: Int, CaseIterable {
         // Route transitions through the owner of polling and native visibility.
         if self.presented != presented { visible(presented) }
     }
-    func select(_ next: CompanionPage) { if page == .bag && next != .bag { action("bag_cancel", 0) }; pendingPage = next; action("ui_open", next.rawValue);schedulePolling();poll() }
+    func select(_ next: CompanionPage) {
+        if page == .bag && next != .bag { action("bag_cancel", 0) }
+        pendingPage = next
+        pendingPageId=["map","bag","critters","diy","today","phone"][next.rawValue-1]
+        action("ui_open", next.rawValue);schedulePolling();poll()
+    }
     func action(_ name: String, _ value: Int) { send(name, Int64(value)) }
     func pocketToken(_ slot: Int) -> String { text("bag.\(slot).token") }
     private func validToken(_ token: String) -> Bool { token.utf8.count == 16 && token.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }
@@ -100,15 +156,6 @@ enum CompanionPage: Int, CaseIterable {
               validToken(expected), fresh["bag.\(from).token"] as? String == expected,
               let target = fresh["bag.\(to).token"] as? String, validToken(target) else { return false }
         send("bag_move_checked_" + expected + "_" + target, Int64(from * 64 + to));return true
-    }
-    func usePocket(_ slot: Int) {
-        let token = pocketToken(slot);guard slot >= 0, slot < count("bag.slots", max: 40), number("bag.can_use") != 0, validToken(token) else { return }
-        send("bag_use_" + token, Int64(slot))
-    }
-    func pocketCommand(_ index: Int) {
-        let slot = number("bag.native.slot"), token = text("bag.native.token")
-        guard number("bag.native.open") != 0, number("bag.busy") == 0, slot >= 0, slot < 40, index >= 0, index < count("bag.native.count", max: 7), validToken(token) else { return }
-        send("bag_command_\(slot)_" + token, Int64(number("bag.native.\(index).id") * 8 + index))
     }
     func text(_ key: String, _ fallback: String = "") -> String {
         let value = values[key] as? String ?? fallback
@@ -135,14 +182,6 @@ struct ACNHCompanionView: View {
 public func dmCompanionUIState(_ physical: Int32, _ presented: Int32) {
     guard let model = activeCompanionModel else { return }
     model.setPresentation(physicalController: physical != 0, presented: presented != 0)
-}
-
-// DmGamepad.m: the 3D layout floats the pad over the band, so the band keeps only its wallpaper until Tap comes back.
-@MainActor @_cdecl("dm_companion_background_state")
-public func dmCompanionBackgroundState(_ on: Int32) {
-    guard let model = activeCompanionModel else { return }
-    let want = on != 0
-    if model.backgroundOnly != want { model.backgroundOnly = want }
 }
 
 @MainActor @_cdecl("dm_companion_ui_dock_insets")
