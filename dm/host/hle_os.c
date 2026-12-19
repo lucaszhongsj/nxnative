@@ -75,10 +75,18 @@ uint64_t guest_ns_at_host_time(uint64_t host_ns) {
 // same clock's GPU timestamps 1.63 times too late: Donkey Kong Bananza's frame-rate controller took its frame for seconds long and held it at 20 fps (present interval 3)
 uint64_t guest_ticks(void) { return dm_sdk_ounce() ? guest_ns() / 32 : guest_ns() * 12 / 625; }
 __attribute__((weak)) void dm_cheats_present(void) {}   // strong definition in hle_cheats.c; standalone tests linking hle_os.c without cheats stay no-ops
+__attribute__((weak)) uint8_t *dm_fps_state;   // strong definition in loader.c; standalone tests linking hle_os.c without the loader have no frame step page
 int dm_detclock_enabled(void) { return detclock_cfg() && atomic_load(&g_gdet_on); }
 void dm_guest_frame_tick(void) {
     crash_watch_frame();
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+    // The adapter's frame stamp (state +0xa8): "the keyboard was rendered within the last two presents" is a subtraction; past every field the
+    // frame step stubs read (+0x9c and below), so only the profile with the adapter pays the store
+    uint64_t f = atomic_fetch_add(&g_guest_frame, 1) + 1;
+    if (dm_fps_state) __atomic_store_n((uint64_t *)(dm_fps_state + 0xa8), f, __ATOMIC_RELAXED);
+#else
     atomic_fetch_add(&g_guest_frame, 1);
+#endif
     dm_cheats_present();   // apply enabled cheats once per presented guest frame across NVN, Vulkan, and OpenGL
     if (!detclock_cfg()) return;
     if (!atomic_load(&g_gdet_on)) {

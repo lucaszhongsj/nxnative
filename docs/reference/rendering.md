@@ -3714,7 +3714,15 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Cause:** the front ends assumed a 16:9 picture. iOS sized the game's view to the largest 16:9 rectangle (`DmLayout.h` `dm_aspect_fit`) and the present then fitted the non-16:9 frame inside that 16:9 drawable (`present_viewport`), so the picture was fitted twice; the Mac's mouse-to-touch mapping (`front_mac.m`) used the same 16:9 rectangle.
 - **Fix:** the present reports the shape of the frame it draws ([the layer's](#a-crop-only-picks-texels-the-picture-has-the-layers-shape)) whenever its width / height changes (`nvn_mtl.m` `present_now` → `front.h` `front_picture_shape`; every graphics API presents there). The iOS front end lays the game's view out in that shape (`DmLayout.h` takes it as a parameter: the overlay, the split and the TV alike), so a sized layer fills its shape and touches are normalized on the picture as drawn; the Mac maps the mouse on the picture's own rectangle. A 16:9 game reports 16:9 and keeps its layout, and a size change of the same shape (1280x720 handheld, 1920x1080 docked) is not reported.
 - **Check:** the [Duo harness](../../dm/ios/tests/duo/README.md) tests a taller picture on a matching screen and on a wider screen, and the production root view following a reported shape and returning to 16:9. Not yet run on a device.
-- **Found on:** [Breath of the Wild](../../dm/games/01007EF00011E000/README.md) and [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) (originally encountered with the now-removed `DM_SCREEN_ASPECT` patches; kept for sized `vi::CreateLayer` layers).
+- **Found on:** [Breath of the Wild](../../dm/games/01007EF00011E000/README.md) and [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) (originally encountered with the now-removed screen-shape patches; kept for sized `vi::CreateLayer` layers).
+
+### A phone that turns while a game runs follows the requested picture shape
+
+- **Symptom:** a phone that turns while Animal Crossing runs keeps the picture's original shape, letterboxed in the upper half when it stands up or pillarboxed when it lies down.
+- **Cause:** the game builds its NVN window textures from the display size once at start; a shape the window was not built for does not fit them.
+- **Fix:** the front end resolves the area's shape and requests it through `dm_picture_shape_request` (`dm/host/hle.h`). A profile with `picture_follow on` has a window that holds every accepted shape: the state page names the window and the picture, the host publishes a shape change in a request record the game's frame-first read applies atomically, the output is capped to the view's pixels, and the present shows the picture's rectangle at its own shape (`present_shape` / `mtl_present_picture`), reported back through `front_picture_shape`. `hle_touch.c` maps touches back onto the centred 16:9 interface.
+- **Check:** `t_screen_shape`, `t_present_crop`, `t_touch`, `t_duo_anchor` and the Duo harness.
+- **Found on:** [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), `main` 3.0.3.
 
 ### Purple band flickers in native fullscreen on mirrored HDMI displays
 

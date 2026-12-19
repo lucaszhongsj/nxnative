@@ -269,6 +269,14 @@ fi
 if [ "$GFXAPI" = nvn ] && [ -n "$PREWARM_URL" ]; then
   plutil -replace DMPrewarmUploadURL -string "$PREWARM_URL" -- Gen/Info.plist || die "DMPrewarmUploadURL"
 fi
+# A profile whose adaptive view follows the picture's two shapes (picture_follow) adds the phone's Portrait beside the template's two landscapes.
+# Insert it only when the template does not list it already: the array must not hold the same orientation twice. Other games keep the landscape contract.
+if grep -qE '^picture_follow[[:space:]]+on([[:space:]]|$)' "$GD/game.tsv"; then
+  if ! plutil -extract UISupportedInterfaceOrientations json -o - Gen/Info.plist 2>/dev/null | grep -q 'UIInterfaceOrientationPortrait'; then
+    plutil -insert UISupportedInterfaceOrientations.0 -string UIInterfaceOrientationPortrait -- Gen/Info.plist || die "portrait orientation"
+    t "orientation: the phone adds portrait (the profile follows the picture's two shapes)"
+  fi
+fi
 # DMCommit / DMChain: the checkout that built the app (+dirty with uncommitted changes to tracked files) and the shader chain it carries, which the host logs at start (main.c).
 # plutil -replace inserts or overwrites (and sets the type), so a project.yml that already defines these keys does not abort the prepare.
 COMMIT=$(git -C "$DM" rev-parse --short=12 HEAD 2> /dev/null) && { [ -z "$(git -C "$DM" status --porcelain --untracked-files=no 2> /dev/null)" ] || COMMIT=$COMMIT+dirty; } || { [ -f "$DM/../.nxnative-commit" ] && COMMIT=$(tr -d ' \t\r\n' < "$DM/../.nxnative-commit"); }

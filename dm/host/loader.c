@@ -671,6 +671,80 @@ static void install_fps_state(module_t *m) {
 }
 static int g_fps_cut_active;
 int dm_fps_cut_active(void) { return g_fps_cut_active; }
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+// ---- Runtime picture shape ----
+// The front end requests a picture shape and the view's pixels (dm_picture_shape_request); a window that holds every accepted shape lets the picture
+// change shape while the game runs. The state page carries the fields the profile's stubs read every frame (+0x48 the output's height, +0x4c the
+// layout's, +0x50 its float, +0x58 the ratio, +0x5c the vertical-angle factor, +0x64 the output's width, +0x68 / +0x6c the window; +0x200 the request
+// record a change lands in, applied at the frame's first read), and the present shows the picture's rectangle at that shape.
+#define DM_PICTURE_PORTRAIT_MIN 0.91f
+#define DM_PICTURE_PORTRAIT_MAX 0.93f
+#define DM_PICTURE_LANDSCAPE_MIN 2.15f
+#define DM_PICTURE_LANDSCAPE_MAX 2.19f
+static float g_req_a; static uint32_t g_req_pw, g_req_ph;   // the front end's request (0: none)
+static int g_fps_applied; static uint32_t g_shape_last_issued;
+static int picture_shape_in_range(float a) {
+    return (a >= DM_PICTURE_PORTRAIT_MIN && a < DM_PICTURE_PORTRAIT_MAX) || (a >= DM_PICTURE_LANDSCAPE_MIN && a < DM_PICTURE_LANDSCAPE_MAX);
+}
+// The output a shape asks for: the game's 1920-wide values keep their width and take the height of the ratio, a multiple of 8; a taller shape narrows
+// the width to stay under the layout tables' 2048 (0.92 asks for 2088 and gets 1880x2040)
+static void picture_shape_output(float a, uint32_t *w, uint32_t *h) {
+    uint32_t ow = 1920, oh = (uint32_t)(1920.0f / a / 8.0f + 0.5f) * 8;
+    if (oh > 2048) { ow = (uint32_t)(2048.0f * a / 8.0f) * 8; oh = (uint32_t)((float)ow / a / 8.0f + 0.5f) * 8; }
+    *w = ow; *h = oh;
+}
+// The picture's output capped to the front end's view pixels (the 1920-wide space is a coordinate space, not a resolution), on the 8-pixel multiple
+static void picture_shape_cap(float a, uint32_t *w, uint32_t *h) {
+    if (g_req_pw && *w > g_req_pw) { *w = g_req_pw / 8 * 8; *h = (uint32_t)(*w / a / 8.0f + 0.5f) * 8; }
+    if (g_req_ph && *h > g_req_ph) { *h = g_req_ph / 8 * 8; *w = (uint32_t)(*h * a / 8.0f + 0.5f) * 8; }
+}
+// Publishes the request record: the sequence is odd while its fields are written and even once complete; the game's frame-first copy applies only a
+// stable even record, so a frame never mixes two shapes
+static void picture_shape_publish(const uint32_t fields[6]) {
+    uint32_t seq = g_shape_last_issued + 2, odd = seq - 1;
+    memcpy(dm_fps_state + 0x200, &odd, 4); memcpy(dm_fps_state + 0x204, fields, 6 * 4);
+    __atomic_thread_fence(__ATOMIC_RELEASE); memcpy(dm_fps_state + 0x200, &seq, 4);
+    g_shape_last_issued = seq;
+}
+static void picture_shape_apply(float a, int pending) {
+    extern void mtl_present_picture(uint32_t w, uint32_t h);
+    uint32_t ow, oh; picture_shape_output(a, &ow, &oh); picture_shape_cap(a, &ow, &oh);
+    uint32_t lh = (uint32_t)((float)oh * 1280.0f / (float)ow + 0.5f); float lf = (float)lh;
+    float r = (float)ow / (float)oh, k = (16.0f / 9.0f) / r, tol = 0.01f; if (k < 1.0f) k = 1.0f;   // a wider screen keeps the vertical angle
+    if (pending) {   // a change while the game runs: the frame's first read copies the record into the live fields
+        uint32_t req[6] = {ow, oh, lh}; memcpy(req + 3, &lf, 4); memcpy(req + 4, &r, 4); memcpy(req + 5, &k, 4);
+        picture_shape_publish(req);
+    } else {
+        memcpy(dm_fps_state + 0x48, &oh, 4); memcpy(dm_fps_state + 0x4c, &lh, 4); memcpy(dm_fps_state + 0x50, &lf, 4);
+        memcpy(dm_fps_state + 0x58, &r, 4); memcpy(dm_fps_state + 0x5c, &k, 4); memcpy(dm_fps_state + 0x64, &ow, 4);
+        mtl_present_picture(ow, oh);
+    }
+    memcpy(dm_fps_state + 0x60, &tol, 4);
+    float wide = 16.0f / 9.0f, wtol = 0.001f, far = 10000.0f;   // the HUD camera's projection: 16:9, near 1, far 10000 (+0x74 / +0x78 / +0x7c)
+    memcpy(dm_fps_state + 0x74, &wide, 4); memcpy(dm_fps_state + 0x78, &wtol, 4); memcpy(dm_fps_state + 0x7c, &far, 4);
+    // The HUD at the taller edges (+0x80..+0x98): the shift, the stretch of full-screen panes, the edge rule's distances, the tallest pane still stretched
+    float anc[7] = {(float)lh / 2 - 360.0f, (float)lh / 720.0f, 280.0f, 100.0f, 1270.0f, 710.0f, 1300.0f};
+    if (anc[0] < 0) anc[0] = 0;
+    if (anc[1] < 1.0f) anc[1] = 1.0f;
+    if (r < 16.0f / 9.0f) anc[0] = 0.0f;   // a narrower picture keeps its layouts at 16:9 centred: the edge widgets already lie inside it
+    memcpy(dm_fps_state + 0x80, anc, sizeof anc);
+    LOG("%s: picture shape %.4f %s: output %ux%u, layout 1280x%u, cap %ux%u", g_fps_mod, a, pending ? "requested (the game's next frame applies it)" : "applied", ow, oh, lh, g_req_pw, g_req_ph);
+}
+void dm_picture_shape_request(float aspect, uint32_t px_w, uint32_t px_h) {
+    g_req_a = aspect; g_req_pw = px_w; g_req_ph = px_h;
+    if (!dm_fps_state || !g_fps_applied) return;   // before the boot apply: dm_fps_state_apply carries this request
+    if (g_req_a && !picture_shape_in_range(g_req_a)) { g_req_a = 0; LOG("[RED] picture shape %.3f: outside the profile's range; keeping 16:9", aspect); }
+    if (g_req_a) picture_shape_apply(g_req_a, 1);
+    else {   // 16:9: the record copies zeros into the live fields at the frame's first read, and the game's own rectangle stands
+        static const size_t off[] = {0x60, 0x74, 0x78, 0x7c}; uint32_t z = 0;
+        for (unsigned i = 0; i < sizeof off / sizeof *off; i++) memcpy(dm_fps_state + off[i], &z, 4);
+        memset(dm_fps_state + 0x80, 0, 0x1c);
+        uint32_t zero6[6] = {0}; picture_shape_publish(zero6);
+    }
+}
+#else
+void dm_picture_shape_request(float aspect, uint32_t px_w, uint32_t px_h) { (void)aspect; (void)px_w; (void)px_h; }
+#endif
 // The settings in the state page, written when the game starts (main.c, after host loading): on iOS the loading runs at app launch, before the launcher has set DM_FPS_TARGET and
 // DM_RENDER_SCALE (Launcher.swift), and nothing reads the page before the game runs
 void dm_fps_state_apply(void) {
@@ -720,6 +794,16 @@ void dm_fps_state_apply(void) {
     const char *dr = getenv("DM_DYNAMIC_RESOLUTION"); uint32_t dyn = dr && !strcmp(dr, "1");
     if (dr && strcmp(dr, "0") && strcmp(dr, "1")) LOG("[RED] DM_DYNAMIC_RESOLUTION=%s: must be 0 or 1; keeping full resolution", dr);
     memcpy(dm_fps_state + 0x40, &dyn, sizeof dyn);
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+    if (g_req_a) {
+        uint32_t sites = 0xffffffffu; memcpy(dm_fps_state + 0x54, &sites, 4);   // every conversion site of the adapter's stubs follows the picture's shape (bit 10 included)
+        uint32_t nodock[2] = {0, 0}; memcpy(dm_fps_state + 0x1c4, nodock, 8);   // a fresh page starts undocked
+        uint32_t w0, h0, w1, h1; picture_shape_output(DM_PICTURE_PORTRAIT_MIN, &w0, &h0); picture_shape_output(DM_PICTURE_LANDSCAPE_MAX, &w1, &h1);
+        uint32_t u[2] = {w0 > w1 ? w0 : w1, h0 > h1 ? h0 : h1}; memcpy(dm_fps_state + 0x68, u, 8);   // the window holds every accepted shape
+        picture_shape_apply(g_req_a, 0);
+    }
+    g_fps_applied = 1;
+#endif
     char cap[32]; snprintf(cap, sizeof cap, ", capped at %d fps", t);
     LOG("%s: frame step %s%s (%s)", g_fps_mod, !t ? "as the game sets it" : g_fstep_t120 ? "in ticks of 1/120 s decided by the host" : "in whole vsyncs decided by the host", t ? cap : "", e ? "DM_FPS_TARGET" : "game profile fps_target");
 }
