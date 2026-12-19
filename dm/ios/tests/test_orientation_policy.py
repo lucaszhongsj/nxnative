@@ -20,6 +20,13 @@ class OrientationPolicyTests(unittest.TestCase):
                     self.assertEqual(set(re.findall(r"- (\w+)", match[1])), expected)
             self.assertNotIn("UIRequiresFullScreen:", source)
 
+    def test_portrait_is_the_picture_follow_profiles_choice(self):
+        # A profile whose adaptive view follows the picture's two shapes (picture_follow) adds the phone's Portrait to the generated Info.plist;
+        # every other game keeps the template's landscape contract.
+        source = (IOS / "tools/build_ipa.sh").read_text()
+        match = re.search(r"if grep -qE '\^picture_follow[^']*' \"\$GD/game\.tsv\"; then\n[^\n]*UIInterfaceOrientationPortrait", source)
+        self.assertIsNotNone(match, "build_ipa.sh: the phone's Portrait must be added only for a picture_follow profile")
+
 
 if __name__ == "__main__":
     unittest.main()

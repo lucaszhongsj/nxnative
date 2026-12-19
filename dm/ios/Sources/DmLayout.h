@@ -2,6 +2,7 @@
 // its safe area and an iPhone Duo's fold (UIKit's division region, which includes its interactive margins), so the Duo harness tests them without a device (dm/ios/tests/duo).
 #pragma once
 #import <UIKit/UIKit.h>
+#include "game_profile.h"   // DM_GAME_PICTURE_SHAPE_FOLLOW: the one device the picture shape follows beyond 16:9
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -22,6 +23,21 @@ static inline UIEdgeInsets dm_game_safe_insets(CGRect bounds, UIEdgeInsets inset
 
 // The picture's width / height before the game's first present (front.h front_picture_shape gives the layer's shape when a game sizes its vi layer)
 #define DM_PICTURE_16_9 (16.0 / 9.0)
+
+// Picture shape requested by the front end (dm_picture_shape_request): a 19.5:9 phone whose profile follows the runtime picture shape asks for its
+// upper half's shape standing up (0.92) or its wide shape lying down (2.17); every other window keeps 16:9.
+static inline float dm_picture_shape_auto(CGSize window) {
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+    if (window.height > window.width) {   // standing up: the upper half's shape
+        double half = 2 * window.width / MAX(window.height, 1);
+        if (half >= 0.91 && half < 0.93) return (float)half;
+    } else {   // lying down: the screen's own wide shape
+        double wide = MAX(window.width, window.height) / MAX(MIN(window.width, window.height), 1);
+        if (wide >= 2.15 && wide < 2.19) return (float)wide;
+    }
+#endif
+    (void)window; return 0.0f;
+}
 
 // The largest centered rectangle of the picture's shape (aspect = width / height) in b
 static inline CGRect dm_aspect_fit(CGRect b, CGFloat aspect) {
@@ -49,6 +65,18 @@ static inline DmLayout dm_layout(CGRect b, UIEdgeInsets insets, BOOL partiallyOp
     division = dm_horizontal_division(b, division);
     BOOL portrait = b.size.height > b.size.width;
     if (!portrait && (!partiallyOpen || CGRectIsNull(division))) return l;
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+    // A phone standing up with no fold splits at the midpoint and the picture takes the whole upper half, so a picture of that half's own shape (0.92)
+    // fills it exactly; a fold sets both edges within the safe area.
+    BOOL folded = !CGRectIsNull(division);
+    CGRect safe = UIEdgeInsetsInsetRect(b, insets);
+    CGFloat upperBottom = folded ? CGRectGetMinY(division) : CGRectGetMidY(b);
+    CGFloat bandTop = folded ? CGRectGetMaxY(division) : upperBottom;
+    CGRect upper = folded ? CGRectMake(CGRectGetMinX(safe), CGRectGetMinY(safe), safe.size.width, upperBottom - CGRectGetMinY(safe))
+                          : CGRectMake(CGRectGetMinX(b), CGRectGetMinY(b), b.size.width, upperBottom - CGRectGetMinY(b));
+    CGRect lower = CGRectMake(CGRectGetMinX(b), bandTop, b.size.width, CGRectGetMaxY(b) - bandTop);
+    if (upper.size.height <= 0 || CGRectGetMaxY(safe) <= CGRectGetMinY(lower)) return l;
+#else
     if (CGRectIsNull(division)) division = CGRectMake(b.origin.x, CGRectGetMidY(b), b.size.width, 0);
     CGRect safe = UIEdgeInsetsInsetRect(b, insets);
     CGRect upper = CGRectMake(CGRectGetMinX(safe), CGRectGetMinY(safe), safe.size.width,
@@ -56,6 +84,7 @@ static inline DmLayout dm_layout(CGRect b, UIEdgeInsets insets, BOOL partiallyOp
     CGRect lower = CGRectMake(CGRectGetMinX(b), CGRectGetMaxY(division), b.size.width,
                              CGRectGetMaxY(b) - CGRectGetMaxY(division));
     if (upper.size.height <= 0 || CGRectGetMaxY(safe) <= CGRectGetMinY(lower)) return l;
+#endif
     l.game = dm_aspect_fit(upper, aspect); l.controls = lower; l.separated = YES;
     return l;
 }

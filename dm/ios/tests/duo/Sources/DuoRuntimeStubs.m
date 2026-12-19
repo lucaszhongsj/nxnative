@@ -146,3 +146,4 @@ void dm_lan_discovery_stop(void) {}
 int save_sync_flush(int timeout_ms) { (void)timeout_ms; return 1; }
 int front_web_touch(void) { return 0; }
 void dm_session_events_end_boot_failed(void) {}
+void dm_picture_shape_request(float aspect, uint32_t px_w, uint32_t px_h) { (void)aspect; (void)px_w; (void)px_h; }   // the host's loader.c is not linked here
