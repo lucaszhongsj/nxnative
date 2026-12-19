@@ -230,6 +230,7 @@ int dm_opmode(void);   // hle_oe.c: 0 = handheld
 - (BOOL)menuTakes:(CGPoint)p;
 - (void)menuOpen:(BOOL)open;
 - (BOOL)menuRevealedBy:(UIEvent *)e;
+- (BOOL)controllerConnected;
 @end
 // The menu button: a UIButton whose menu is the in-game menu (UIKit draws it and takes the touches while it is open). Its hit circle is larger than the drawn one, and a key nearer
 // to the touch wins (− / + sit beside it), so it asks the pad
@@ -524,6 +525,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     _ring.hidden = _knob.hidden = _tap || !self.leftStickOn;
     _rring.hidden = _rknob.hidden = _tap || !self.rightStickOn || !self.spaced;
     [CATransaction commit];
+    [self updateCompanionVisibility];
 }
 - (BOOL)tapMode { return _tap; }
 - (void)setTapMode:(BOOL)on {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
@@ -567,6 +569,7 @@ static BOOL parseMenuPosition(NSString *value, CGPoint *out) {
     [self reset];   // A finger held across a pose change must not leave a key or game touch stuck.
     _layout = layout;
     [self setNeedsLayout];
+    [self updateCompanionVisibility];
 }
 - (CGRect)safe { return CGRectIntersection(_layout.controls, UIEdgeInsetsInsetRect(self.bounds, dm_game_safe_insets(self.bounds, self.safeAreaInsets, _layout.topSafeOnly))); }
 - (CGRect)corner { if (_layout.separated) return self.safe; UIEdgeInsets i = self.safeAreaInsets; i.left *= K_CORNER_IN; i.right *= K_CORNER_IN; return UIEdgeInsetsInsetRect(self.bounds, i); }   // the rectangle the bottom-corner controls use
@@ -840,6 +843,9 @@ int front_web_touch(void);
         if (_menu.alpha == 0) _menuRevealedAt = e.timestamp;
         [self showMenu];
     }
+#if DM_COMPANION
+    if (v == self && _layout.separated && CGRectContainsPoint(_layout.controls, p) && ![self controlAt:p]) return nil;   // the companion's view below takes the tap (tabs, item slots)
+#endif
     return v == self && front_web_touch() && ![self controlAt:p] ? nil : v;
 }
 static BOOL isDirectScreenTouch(UITouch *t) {
@@ -1008,6 +1014,15 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
     _controls.hidden = hidden;
     if (hidden && !_tap) [self reset];
     [self setNeedsLayout];   // recheck the movable gear against visible/hidden controls
+    [self updateCompanionVisibility];
+    [self.superview setNeedsLayout];   // the root view lays out again so the companion hears about a controller
+}
+- (BOOL)controllerConnected { return _padConnected; }
+// The pad's layout or Tap mode changed: the root lays out again so the companion shows only in Tap mode (front_ios.m).
+// Weak, so a build without the renderer links the pad all the same.
+extern void dm_companion_ui_layout_changed(void) __attribute__((weak));
+- (void)updateCompanionVisibility {
+    if (dm_companion_ui_layout_changed) dm_companion_ui_layout_changed();
 }
 - (BOOL)keyboardAllowed {
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
@@ -1473,6 +1488,7 @@ static const dm_switch2_front g_s2front = {s2pad_attach, s2pad_detach, s2pad_rea
 
 UIView *dm_gamepad_view(CGRect frame) { DmGamepad *v = [[DmGamepad alloc] initWithFrame:frame]; g_view = v; return v; }
 void dm_gamepad_arrange(UIView *view, DmLayout layout) { [(DmGamepad *)view arrange:layout]; }
+int dm_gamepad_controller_connected(void) { return g_view && [g_view controllerConnected] ? 1 : 0; }
 CGFloat dm_gamepad_top_row_y(UIView *view, CGFloat otherwise) { DmGamepad *v = (DmGamepad *)view; return v.spaced ? [v topRowCenter] : otherwise; }
 void dm_gamepad_opmode_changed(void) { [g_view opmodeChanged]; }
 void dm_gamepad_touch_feedback(bool on) { [g_view setTouchFeedback:on]; }

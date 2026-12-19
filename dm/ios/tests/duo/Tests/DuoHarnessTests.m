@@ -10,6 +10,7 @@
 #define DUO_HARNESS_HAS_NATIVE_POSE_API 0
 #endif
 #import "DmLayout.h"
+#import "companion_layout.h"
 #import "DmGameMenu.h"
 #import "DuoHarnessRuntime.h"
 #import "DmRotation.h"
@@ -453,6 +454,144 @@ static Class DuoHarnessInstallReservedRegionProbe(UIView *view) API_AVAILABLE(io
     XCTAssertTrue(layout.separated);
     XCTAssertTrue(CGRectEqualToRect(layout.controls, CGRectMake(0, 422, 390, 422)));
     XCTAssertLessThanOrEqual(CGRectGetMaxY(layout.game), CGRectGetMinY(layout.controls));
+}
+
+- (void)testSplitPadPassesACompanionTapThroughToTheBand {
+    // A tap on no key inside the band goes to the companion's view below (tabs, item slots); a tap on a key or on the picture stays with the pad.
+    CGRect bounds = CGRectMake(0, 0, 390, 844);
+    DmLayout layout = dm_layout(bounds, UIEdgeInsetsMake(59, 0, 34, 0), NO, CGRectNull, DM_PICTURE_16_9);
+    UIView *pad = [self padForLayout:layout bounds:bounds];
+    CGPoint minus = [self controlCenterNamed:@"−" inPad:pad];
+    XCTAssertEqual([pad hitTest:minus withEvent:nil], pad, @"A key still belongs to the pad");
+    // The band's middle-left is clear of the top menu pill, the thumb groups at 0.58 down and the right-stick area: it must pass through
+    CGPoint clear = CGPointMake(CGRectGetMinX(layout.controls) + 12, CGRectGetMidY(layout.controls));
+    XCTAssertTrue(CGRectContainsPoint(layout.controls, clear));
+    XCTAssertNil([pad hitTest:clear withEvent:nil], @"No key there: the companion below receives the tap");
+    // Landscape has no band: the pad keeps the whole view
+    DmLayout overlay = dm_layout(CGRectMake(0, 0, 844, 390), UIEdgeInsetsZero, NO, CGRectNull, DM_PICTURE_16_9);
+    UIView *landscapePad = [self padForLayout:overlay bounds:CGRectMake(0, 0, 844, 390)];
+    XCTAssertEqual([landscapePad hitTest:CGPointMake(8, 8) withEvent:nil], landscapePad, @"With no split the pad owns the view");
+}
+
+- (void)testCompanionBarKeepsTheCanvasDockRatio {
+    // A standing phone's bar is the canvas's own dock row (114 of 968 body + 114 dock, overlapping by
+    // 2) plus the home indicator's strip, so the panel keeps the ratio its pages were authored with.
+    dm_companion_surface_layout phone = dm_companion_surface_make_safe(CGSizeMake(393, 426), 0, (dm_companion_dock_insets){0, 0, 34}, 1240);
+    XCTAssertEqualWithAccuracy(phone.nav_scale, 393.0 / 1240.0, 0.0005);
+    XCTAssertEqualWithAccuracy(phone.footer.size.height, 114 * (393.0 / 1240.0) + 34, 0.6);
+    XCTAssertEqualWithAccuracy(phone.content.size.height, 426 - phone.footer.size.height, 0.6);
+    XCTAssertEqualWithAccuracy(CGRectGetMaxY(phone.footer), 426, 0.6);
+    XCTAssertEqualWithAccuracy(CGRectGetMidY(phone.nav_art), CGRectGetMidY(phone.footer), 0.6,
+                               @"The bar centres in the footer, the home indicator's strip included");
+    // The window's own canvas span (952..1080) lands on its rectangle: the icons are drawn where the art drew them
+    XCTAssertEqualWithAccuracy(phone.nav_offset.y + 952 * phone.nav_scale, CGRectGetMinY(phone.nav_art), 0.6);
+    XCTAssertEqualWithAccuracy(phone.nav_offset.y + 1080 * phone.nav_scale, CGRectGetMaxY(phone.nav_art), 0.6);
+    // A standing band with no home indicator: the bar is the canvas row alone.
+    dm_companion_surface_layout flat = dm_companion_surface_make_safe(CGSizeMake(375, 426), 0, (dm_companion_dock_insets){0}, 1240);
+    XCTAssertEqualWithAccuracy(flat.footer.size.height, 114 * (375.0 / 1240.0), 0.6);
+    // A narrow standing band scales by its width: the content keeps all the height above the bar.
+    dm_companion_surface_layout narrow = dm_companion_surface_make_safe(CGSizeMake(320, 426), 0, (dm_companion_dock_insets){0, 0, 34}, 1240);
+    XCTAssertEqualWithAccuracy(narrow.footer.size.height, 114 * (320.0 / 1240.0) + 34, 0.6);
+    XCTAssertEqualWithAccuracy(narrow.content.size.height + narrow.footer.size.height, 426, 0.6);
+    // A wide panel (an iPad's lower half) keeps the fitted square it had.
+    dm_companion_surface_layout wide = dm_companion_surface_make_safe(CGSizeMake(820, 590), 0, (dm_companion_dock_insets){0}, 1240);
+    XCTAssertEqualWithAccuracy(wide.body.size.width, 546, 0.6);
+    XCTAssertEqualWithAccuracy(wide.body.size.height, 546, 0.6);
+}
+
+- (void)testCompanionCanvasPicksTheWideAlternateOnlyAboveTheGeometricMean {
+    double width = 0;
+    // 4:3, 5:4, 16:10 and 16:9 panes take the 1440x1080 alternate; 8:7, square and portrait panes keep 1240x1080.
+    XCTAssertEqual(dm_companion_canvas_pick(1024, 768, 1240, 1080, 1440, 1080, &width), 1);
+    XCTAssertEqualWithAccuracy(width, 1440, 0.001);
+    XCTAssertEqual(dm_companion_canvas_pick(1000, 800, 1240, 1080, 1440, 1080, &width), 1);
+    XCTAssertEqual(dm_companion_canvas_pick(1600, 900, 1240, 1080, 1440, 1080, &width), 1);
+    XCTAssertEqual(dm_companion_canvas_pick(900, 787, 1240, 1080, 1440, 1080, &width), 0);
+    XCTAssertEqualWithAccuracy(width, 1240, 0.001);
+    XCTAssertEqual(dm_companion_canvas_pick(600, 600, 1240, 1080, 1440, 1080, &width), 0);
+    XCTAssertEqual(dm_companion_canvas_pick(390, 844, 1240, 1080, 1440, 1080, &width), 0);
+    // 4:3 default and 3:1 alternate have geometric mean aspect 2 (their squared aspects multiply to 4):
+    // a 2:1 pane is the exact tie and keeps the default; 201:100 takes the alternate.
+    XCTAssertEqual(dm_companion_canvas_pick(200, 100, 4, 3, 9, 3, &width), 0, @"An exact tie between the canvases keeps the default");
+    XCTAssertEqualWithAccuracy(width, 4, 0.001);
+    XCTAssertEqual(dm_companion_canvas_pick(201, 100, 4, 3, 9, 3, &width), 1);
+    XCTAssertEqualWithAccuracy(width, 9, 0.001);
+    // An alternate that is not wider than the default in aspect is ignored.
+    XCTAssertEqual(dm_companion_canvas_pick(1600, 900, 1240, 1080, 1080, 1440, &width), 0);
+    XCTAssertEqual(dm_companion_canvas_pick(1600, 900, 1240, 1080, 1080, 1080, &width), 0);
+    XCTAssertEqualWithAccuracy(width, 1240, 0.001);
+}
+
+- (void)testCompanionSurfaceFitsTheWideCanvas {
+    // The same wide panel fits the 1440-wide alternate canvas: its body scale is the content width over 1440,
+    // so the 1440x1080 canvas fills the 546-point content instead of being letterboxed as the 1240 canvas is.
+    dm_companion_surface_layout normal = dm_companion_surface_make_safe(CGSizeMake(820, 590), 0, (dm_companion_dock_insets){0}, 1240);
+    dm_companion_surface_layout wide = dm_companion_surface_make_safe(CGSizeMake(820, 590), 0, (dm_companion_dock_insets){0}, 1440);
+    XCTAssertEqualWithAccuracy(normal.body_scale, normal.content.size.width / 1240.0, 0.0001);
+    XCTAssertEqualWithAccuracy(wide.body_scale, wide.content.size.width / 1440.0, 0.0001);
+    XCTAssertEqualWithAccuracy(normal.body_scale / wide.body_scale, 1440.0 / 1240.0, 0.001);
+    XCTAssertEqualWithAccuracy(wide.content.size.width, 546, 0.6);
+    XCTAssertEqualWithAccuracy(wide.content.size.height, 546, 0.6);
+    XCTAssertEqualWithAccuracy(wide.body_offset.x, 137, 0.6, @"The 1440-wide canvas's left edge sits at the content's left edge on this width-limited panel");
+    XCTAssertEqualWithAccuracy(wide.body_offset.x + 720 * wide.body_scale, CGRectGetMidX(wide.content), 0.6, @"The wide canvas's middle (720) stays centred");
+}
+
+- (void)testCompanionPanelShowsOnlyInTapMode {
+    UIViewController *root = [self harnessRootViewController];
+    XCTAssertNotNil(root);
+    for (UIGestureRecognizer *g in root.view.gestureRecognizers) {
+        XCTAssertFalse([g isKindOfClass:UILongPressGestureRecognizer.class], @"No home-bar long press: Tap mode is the trigger");
+    }
+    UIView *companion = [root valueForKey:@"companion"];
+    XCTAssertNotNil(companion);
+    [root.view layoutIfNeeded];
+    BOOL split = !CGRectIsEmpty(companion.frame);
+    XCTAssertFalse(dm_pad_tap());
+    XCTAssertTrue(companion.hidden, @"A 3D layout hides the companion entirely");
+    dm_pad_tap_set(true);
+    [root.view layoutIfNeeded];
+    XCTAssertEqual(companion.hidden, !split, @"Tap mode shows the companion wherever a split gives it a band");
+    if (split) {
+        XCTAssertEqualWithAccuracy(companion.frame.size.width, root.view.bounds.size.width, 0.001, @"The band spans the screen width");
+        XCTAssertEqualWithAccuracy(CGRectGetMaxY(companion.frame), CGRectGetMaxY(root.view.bounds), 0.001, @"The band reaches the screen foot");
+    }
+    dm_pad_tap_set(false);
+    [root.view layoutIfNeeded];
+    XCTAssertTrue(companion.hidden, @"Leaving Tap mode hides the companion again");
+}
+
+- (void)testProductionRootPutsTheCompanionUnderThePadAndOutOfItsWay {
+    UIViewController *root = [self harnessRootViewController];
+    XCTAssertNotNil(root);
+    UIView *game = [root valueForKey:@"game"];
+    UIView *pad = [root valueForKey:@"pad"];
+    UIView *companion = [root valueForKey:@"companion"];
+    XCTAssertNotNil(companion, @"The front end keeps a view for the band");
+    XCTAssertEqual(companion.superview, root.view);
+    NSInteger padIndex = [root.view.subviews indexOfObjectIdenticalTo:pad];
+    NSInteger panelIndex = [root.view.subviews indexOfObjectIdenticalTo:companion];
+    XCTAssertGreaterThan(padIndex, panelIndex, @"The pad is added after the panel, so it floats over it");
+    // The pad floats over the panel and passes through a tap on no key: the companion's own tabs and item slots then receive it (DmGamepad.m hitTest)
+    XCTAssertTrue(companion.isUserInteractionEnabled);
+    [root.view layoutIfNeeded];
+    CGRect b = root.view.bounds;
+    CGRect division = CGRectNull;
+#if DUO_HARNESS_HAS_NATIVE_POSE_API
+    if (@available(iOS 27.1, *)) {
+        for (UIViewReservedRegion *region in [root.view reservedRegionsOfKind:UIViewReservedRegionKind.divisionRegionKind options:UIViewReservedRegionQueryOptionsIncludeInactive]) {
+            CGRect candidate = dm_horizontal_division(b, region.frame);
+            if (CGRectIsNull(division) && !CGRectIsNull(candidate)) division = candidate;
+        }
+    }
+#endif
+    BOOL partiallyOpen = [[root valueForKey:@"partiallyOpen"] boolValue];
+    BOOL duo = [[root valueForKey:@"hingeStatus"] integerValue] != 0 || !CGRectIsNull(division);
+    DmLayout layout = dm_layout(b, dm_game_safe_insets(b, root.view.safeAreaInsets, duo), partiallyOpen, division, DM_PICTURE_16_9);
+    XCTAssertEqual(companion.hidden, !(layout.separated && dm_pad_tap()), @"The panel is shown only in Tap mode where a split gives it a band");
+    if (layout.separated) {
+        XCTAssertTrue(DuoRectsMatch(companion.frame, layout.controls), @"The panel takes the band under the picture: %@", NSStringFromCGRect(companion.frame));
+        XCTAssertLessThanOrEqual(CGRectGetMaxY(game.frame), CGRectGetMinY(companion.frame), @"The picture stays above the panel");
+    }
 }
 
 - (void)testPortraitControlsUseTheProfileTwoRowPad {
