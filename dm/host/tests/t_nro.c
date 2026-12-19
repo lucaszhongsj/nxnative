@@ -8,12 +8,13 @@ void dm_thread_service_connect(void) {}   // threads started so far have nothing
 #include <sys/wait.h>
 #include <unistd.h>
 int dm_guest_file_map_bss(const char *name, void *base, size_t len) { (void)name; (void)base; (void)len; return 0; }
+void mtl_present_picture(uint32_t w, uint32_t h) { (void)w; (void)h; }   // loader.c: picture rectangle in a window holding every shape; no renderer here
 // 40 fps (loader.c, compiled here): only a stub that takes ticks of 1/120 s (the FRAME_STEP_120 capability in its fixups table) gets it; the loader writes the step's unit (+0x38)
 // for it, 120, at every start, and 0 for every other stub. Elsewhere DM_FPS_TARGET=40 holds 30
 static float page_target(const uint8_t *page) { float t; memcpy(&t, page, 4); return t; }
 static uint32_t page_unit(const uint8_t *page) { uint32_t u; memcpy(&u, page + FSTEP_UNIT_OFF, 4); return u; }
 static void fps_40(void) {
-    _Alignas(8) uint8_t page[0x100] = {0};
+    _Alignas(8) uint8_t page[0x280] = {0};
     module_t m = {.base = page, .size = sizeof page};   // a stub in vsyncs (Tears of the Kingdom's, Breath of the Wild's)
     strcpy(m.name, "main");
     unsetenv("DM_RENDER_SCALE"); unsetenv("DM_DYNAMIC_RESOLUTION");
