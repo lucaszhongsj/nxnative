@@ -42,6 +42,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `game` → `engine` | `fingerprint` (2 fns, 2 variants) | Hedgehog Engine 2 texture mip unmap offsets | rendering | blocked: the tested Sonic Frontiers build lacks both instruction sequences | checked: both NVN unmap callers disassembled on Shadow v1.00 and v1.10 | 1 | [SONIC X SHADOW GENERATIONS](../../dm/games/01005EA01C0FC000/README.md) | the two engine functions supply page indices where NVN requires byte offsets |
 | `game` → `engine` | `fingerprint` | Hedgehog Engine frame wait for 60 Hz | frame rate | blocked: no other supported Hedgehog Engine 1 game with this loop has been identified | checked: frame wait loop and NVN present interval on Sonic Generations 1.01 | 1 | [Sonic Generations](../../dm/games/01005EA01C0FC001/README.md) | the engine compares its measured time with an immediate wait threshold and updates using elapsed time |
 | `game` → `engine` | `structural` | Mario Tennis Aces 60 fps render scheduler | frame rate | blocked: other supported Camelot titles (Mario Golf: Super Rush, Mario Tennis Fever) already run at 60 fps and ship game code in an NRO not on the local drives | checked: verified import-anchored match and rewritten trampolines on Mario Tennis Aces 1.0.0 and 3.1.1; all other g_half_rate references audited in both builds | 1 | [Mario Tennis Aces](../../dm/games/0100BDE00862A000/README.md) | Camelot's core render scheduler halves rendering and doubles the NVN present interval whenever the Adventure map static-camera flag is set; clearing that read at 60 fps keeps every focused 60 Hz tick rendered while DM_FPS_TARGET=30 restores original timing |
+| `build` → `game` | `fixed` | picture shape: the sizes, the view, the layouts' projection, their edge widgets and the adaptive view (dm_picture_shape_request) | rendering | blocked: the stubs have no function-matched form yet | judgement | 1 | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) | the output size is the host's, but where the game takes its sizes, its cameras and its layouts are this build's code |
 | `game` → `engine` | `structural` | Publish shader-cache references after initialization | race | blocked: only Switch 2 Cyberpunk 2077 builds (v0 and v262144) verified so far | checked: v0 (main+0x84ae20) and v262144 (main+0x84dbe0) structural match and rewrite parity verified offline; v262144 Mac builds previously verified engine record read before publication, original SDK shader-control access, and all loader return paths | 1 | [Cyberpunk 2077](../../dm/games/0400DDB020648000/README.md) | REDengine publishes a positive reference count while the shader record is still being filled. A second worker can acquire the half-initialized record. |
 | `game` → `engine` | `fingerprint` | Snowdrop three-pool allocator: 12 GB of ranges → 4 GB | address space | blocked: only this game has been checked with the older initializer and this allocation split | checked: unique function and original bytes on 1.0 and 1.05; pool use measured on the Mac, 2026-10-31 | 1 | [South Park: The Fractured But Whole](../../dm/games/01008F2005154000/README.md) | the older initializer holds the pool bounds in separate immediates; its complete function moves between game builds. The 4 GB size works around the iPhone's address-space limit |
 | `game` → `engine` | `structural` | Unity's constant-buffer table locked on the shared device | race | blocked: no other Unity 2018.4 build on the drive shares this exact table layout (Ori and the Blind Forest 1.0.2 differs); could widen to engine once verified on another Unity 2018.4 title | checked: probes of both threads inserting the same key and of the table API's callers by thread; exact stub parity verified on 1.2.1 (11c33c7c2dbd3c54) | 1 | [Ori and the Will of the Wisps](../../dm/games/01008DD013200000/README.md) | Unity 2018.4's threaded GfxDevice: the main thread registers layouts on the real device while the render thread uses the same table; located structurally across the 10 table API functions |
@@ -56,7 +57,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 
 ## Fingerprint watch list
 
-High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patch groups across `dm/games/*/patches.py`, [sdk_patches.py](../../dm/tools/sdk_patches.py) and [engine_patches.py](../../dm/tools/engine_patches.py), sorted by functions × variants. Across all patch files: 5 `fixed` (`build`-bound) patches, 48 `fingerprint` / `fingerprint + find` groups (20 already carrying multiple variants), and 80 `structural` groups. These are not automatically wrong — a 1-function fingerprint on a finished game is fine — but high-fanout or actively updated titles here are the best candidates for structural locators.
+High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patch groups across `dm/games/*/patches.py`, [sdk_patches.py](../../dm/tools/sdk_patches.py) and [engine_patches.py](../../dm/tools/engine_patches.py), sorted by functions × variants. Across all patch files: 6 `fixed` (`build`-bound) patches, 48 `fingerprint` / `fingerprint + find` groups (20 already carrying multiple variants), and 80 `structural` groups. These are not automatically wrong — a 1-function fingerprint on a finished game is fine — but high-fanout or actively updated titles here are the best candidates for structural locators.
 
 | Locator | Functions | Variants | Patch | Where |
 |---|---:|---:|---|---|
@@ -66,6 +67,7 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 | Game | Cuts | Gates | Frame-step and stub sites | Function-matched rules | Host rows | Binding | Locator |
 |---|---|---|---|---|---|---|---|
 | [Advance Wars 1+2: Re-Boot Camp](#advance-wars-12-re-boot-camp) | 0 | 0 | 0 | 1 | 0 | `game` | `fingerprint` |
+| [Animal Crossing: New Horizons](#animal-crossing-new-horizons) | 0 | 0 | 69 | 0 | 0 | `build` → `game` | `fixed` |
 | [ASTRAL CHAIN](#astral-chain) | 0 | 0 | 112 | 0 | 0 | `build` → `game` | `fixed` |
 | [Atelier Lydie & Suelle: The Alchemists and the Mysterious Paintings DX](#atelier-lydie--suelle-the-alchemists-and-the-mysterious-paintings-dx) | 0 | 0 | 0 | 1 | 0 | `game` | `structural` |
 | [Atelier Yumia: The Alchemist of Memories & the Envisioned Land](#atelier-yumia-the-alchemist-of-memories--the-envisioned-land) | 0 | 0 | 0 | 1 | 0 | `game` | `structural` |
@@ -170,6 +172,89 @@ High-fanout (4+ functions) or multi-variant (3+ variants) exact-fingerprint patc
 - **`game`**, frame rate, at goal, checked: 1.0.0 selector disassembly, stock and patched Troop Orders on Mac, rewrite with a synthetic build ID: Advance Wars battle map renders at 60 fps. Advance Wars chooses to render every second Unity update in its map mode. The host sees a one-refresh present interval, and Unity honors the requested render interval.
 
 - **function-matched** (`fingerprint`, `main` of builds without CUTS): Advance Wars battle map renders at 60 fps: 1 function, 1 cut
+
+### Animal Crossing: New Horizons
+
+[Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md), `01006F8002326000`, [patches.py](../../dm/games/01006F8002326000/patches.py).
+
+- **`build` → `game`**, rendering, blocked: the stubs have no function-matched form yet, judgement: picture shape: the sizes, the view, the layouts' projection, their edge widgets and the adaptive view (dm_picture_shape_request). The output size is the host's, but where the game takes its sizes, its cameras and its layouts are this build's code
+
+- **3.0.3 `main`** `ff1d1c05…` ([patches.py:837](../../dm/games/01006F8002326000/patches.py#L837))
+  <details><summary>69 frame-step sites</summary>
+
+  - frame step `+0x15083c`: refresh cached projection after a view target change
+  - frame step `+0x265140`: nn::ui2d::DrawInfo::SetProjectionMtx: y row divided by the stretch, then the keyboard UI dock (bit 6, one chained stub)
+  - frame step `+0x268ee0`: adaptive-view _dm_view_layout
+  - frame step `+0x27d4c0`: adaptive-view _dm_view_footer_recalc
+  - frame step `+0x27d570`: nn::ui2d::Pane::Calculate after the global matrix: duo_calc (the composition classifier; the shift is 0 at every shape the profile accepts, so the per-pane rules do not run)
+  - frame step `+0x27d7bc`: adaptive-view _dm_view_footer_y
+  - frame step `+0x283e9c`: adaptive-view _dm_view_transition_fast_call
+  - frame step `+0x284048`: adaptive-view _dm_view_backdrop_call
+  - frame step `+0x2840e4`: adaptive-view _dm_view_backdrop_call
+  - frame step `+0x29a188`: adaptive-view _dm_view_keyboard_window_call
+  - frame step `+0x2b8888`: refresh cached projection after a view target change
+  - frame step `+0x5c9b80`: graphics create arg +0x60: the display size in the screen's shape, or the window that holds every shape (bit 0)
+  - frame step `+0x5c9b94`: graphics create arg +0x20: 1280 x the layout height (bit 1)
+  - frame step `+0x5cdcc8`: platform config slot 3: the arg's 1920x1080 in the screen's shape, or the window that holds every shape (bit 4)
+  - frame step `+0x5cdd74`: platform config slot 7: the static display size in the screen's shape, or the window that holds every shape (bit 2)
+  - frame step `+0x5cddd4`: platform config slot 8: the static layout size 1280.0 x the layout height (bit 3)
+  - frame step `+0x5ce924`: adaptive-view _dm_view_ui_override
+  - frame step `+0x5ce93c`: refresh cached projection after a view target change
+  - frame step `+0x7a895c`: field camera: its vertical angle widened so the taller screen keeps 16:9's sides (bit 5)
+  - frame step `+0x7a89a8`: field camera: its vertical angle widened so the taller screen keeps 16:9's sides (bit 5)
+  - frame step `+0x1125fe4`: adaptive-view _dm_view_area
+  - frame step `+0x1126144`: adaptive-view _dm_view_area
+  - frame step `+0x13a29a4`: adaptive-view _dm_view_create
+  - frame step `+0x13a37b4`: adaptive-view _dm_view_sphere
+  - frame step `+0x1462bb4`: adaptive-view _dm_view_units
+  - frame step `+0x1527ee4`: the size table's mode: the docked entry in a window that holds every shape (bit 10)
+  - frame step `+0x1527f00`: resolution table entry of the frame (crop, render scale): the screen's shape (bit 7), after a runtime change's fields
+  - frame step `+0x1527f10`: the display buffer's size is the picture's, not the window's, in a window that holds every shape
+  - frame step `+0x1527f2c`: resolution table entry of the frame (crop, render scale): the screen's shape (bit 7), after a runtime change's fields
+  - frame step `+0x2af1258`: adaptive-view _dm_view_touch_page
+  - frame step `+0x31c3074`: refresh cached projection after a view target change
+  - frame step `+0x31cee60`: layouts' DrawInfo: the framebuffer's size in the screen's shape (bit 8)
+  - frame step `+0x31cee9c`: layouts' DrawInfo: the framebuffer's size in the screen's shape (bit 8)
+  - frame step `+0x31d44b0`: adaptive-view _dm_view_clip
+  - frame step `+0x326817c`: adaptive-view _dm_view_keyboard_frame
+  - frame step `+0x3268228`: refresh cached projection after a view target change
+  - frame step `+0x37b0eec`: refresh cached projection after a view target change
+  - frame step `+0x37c1b0c`: refresh cached projection after a view target change
+  - frame step `+0x37e5654`: refresh cached projection after a view target change
+  - frame step `+0x37e5974`: adaptive-view _dm_view_matrix
+  - frame step `+0x37e5a4c`: adaptive-view _dm_view_near_y
+  - frame step `+0x37e5a7c`: adaptive-view _dm_view_near_xy
+  - frame step `+0x38189d8`: refresh cached projection after a view target change
+  - frame step `+0x3818a34`: refresh cached projection after a view target change
+  - frame step `+0x3818c70`: refresh cached projection after a view target change
+  - frame step `+0x3819a08`: refresh cached projection after a view target change
+  - frame step `+0x384225c`: refresh cached projection after a view target change
+  - frame step `+0x38423d8`: refresh cached projection after a view target change
+  - frame step `+0x3849768`: capture manager: keep the object the destroy path clears before reading it (taller layouts)
+  - frame step `+0x3849e90`: camera photo (1280x720 target): the picture's middle 16:9 band, not the whole taller picture
+  - frame step `+0x386a7a0`: game camera: the vertical angle widened so the taller screen keeps 16:9's sides (bit 5)
+  - frame step `+0x386a888`: refresh cached projection after a view target change
+  - frame step `+0x3883a94`: refresh cached projection after a view target change
+  - frame step `+0x389ebc0`: refresh cached projection after a view target change
+  - frame step `+0x3908dc8`: refresh cached projection after a view target change
+  - frame step `+0x39af314`: refresh cached projection after a view target change
+  - frame step `+0x39af334`: refresh cached projection after a view target change
+  - frame step `+0x3a2eabc`: adaptive-view _dm_view_capture
+  - frame step `+0x3a308e8`: adaptive-view _dm_view_scissor
+  - frame step `+0x3a30984`: adaptive-view _dm_view_scissor_origin
+  - frame step `+0x3a77ac4`: refresh cached projection after a view target change
+  - frame step `+0x3a789d4`: refresh cached projection after a view target change
+  - frame step `+0x3ab6100`: refresh cached projection after a view target change
+  - frame step `+0x3ab7190`: refresh cached projection after a view target change
+  - frame step `+0x3abb650`: refresh cached projection after a view target change
+  - frame step `+0x3abc700`: refresh cached projection after a view target change
+  - frame step `+0x3b2235c`: refresh cached projection after a view target change
+  - frame step `+0x3b55694`: refresh cached projection after a view target change
+  - frame step `+0x3db2bf0`: refresh cached projection after a view target change
+
+  </details>
+
+  - launcher capabilities: SCREEN_ASPECT
 
 ### ASTRAL CHAIN
 
@@ -1180,6 +1265,7 @@ Profile keys (`game.tsv`) whose value changes what the host does, set away from 
 | `launch_param lang8 f32:0.5 f32:1` | [Super Mario 3D All-Stars: Super Mario Sunshine](../../dm/games/010049900F546002/README.md) | `game`, at goal | what another program of the application hands over with oe::ExecuteProgram, for one run alone |
 | `launch_param lang8 f32:1.12 f32:2.24` | [Super Mario 3D All-Stars: Super Mario 64](../../dm/games/010049900F546001/README.md) | `game`, at goal | what another program of the application hands over with oe::ExecuteProgram, for one run alone |
 | `mem_alias_align 0x100000000` | [Spelunky 2](../../dm/games/01007EC013ABC000/README.md) | `game`, at goal | the game's own allocator chooses windows by the base address's low bits; the host honors the profile's alignment without an offset patch |
+| `picture_follow on` | [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) | `game`, at goal | a per-profile adaptive view adapter (view.s) and a window holding every accepted picture shape |
 | `present_snap on` | [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) | `game` → `host`, kept: 97 of 98 profiles run cleanly with DM_PRESENT_SNAP=0; enabling snapshots host-wide adds up to 1 frame of latency, 2 extra swapchain textures + GPU copies, and disables late latch, standing-frame drain, DM_PRESENT_SCREEN, and 60 Hz windowed links at 30 fps (2026-12-15) | keeps a 2-image swapchain from idling between frames on iPhone 17 Pro Max (Breath of the Wild 30 → 60 fps), at the cost of extra memory and display latency |
 | `programs 1=010044700DEB0001` | [Assassin’s Creed The Rebel Collection](../../dm/games/010044700DEB0000/README.md) | `game`, at goal | which programs a game has that this host can run: a fact of its files, the profiles that exist for them |
 | `programs 1=010049900F546001 2=010049900F546002` | [Super Mario 3D All-Stars](../../dm/games/010049900F546000/README.md) | `game`, at goal | which programs a game has that this host can run: a fact of its files, the profiles that exist for them |

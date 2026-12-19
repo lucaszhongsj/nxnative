@@ -109,6 +109,7 @@ SWITCH_BINDING = [
     ('jit_route', '', {'what': 'a route for the nn::jit capture', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "the game's own menus, for the image an iPhone serves"}),
     ('jit_out_code', '', {'what': 'where a nn::jit output lists the code it made', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "the layout of the game's own output buffer, for the image an iPhone serves"}),
     ('op_mode', '', {'what': 'the operation mode at start', 'now': 'game', 'goal': 'game', 'purpose': 'runtime', 'why': "the game's controls (handheld: the touch screen instead of a gyro pointer)"}),
+    ('picture_follow', 'on', {'what': 'a picture that follows the shape the front end requests at runtime', 'now': 'game', 'goal': 'game', 'purpose': 'rendering', 'why': 'a per-profile adaptive view adapter (view.s) and a window holding every accepted picture shape'}),
 ]
 
 
