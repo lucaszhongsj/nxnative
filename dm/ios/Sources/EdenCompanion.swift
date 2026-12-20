@@ -598,18 +598,28 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
         return CGSize(width:min(-left,max(map.rect.width-right,proposed.width)),height:min(-top,max(map.rect.height-bottom,proposed.height)))
     }
     // One local pocket shortcut beside the official bag UI (the module implements the command;
-    // the official manifest leaves it out): "Sort pockets", shown while writes are allowed and
-    // the module is not busy, in the right column clear of the official pocket's bin disc.
+    // the official manifest leaves it out): "Sort pockets", shown while writes are allowed, the
+    // module is not busy and no modal (card, ring picker) covers the page, in the right column
+    // clear of the official pocket's bin disc. While a sort runs the same spot shows its progress
+    // and cancels it (tapping sends bag_cancel, which unwinds the applied swaps).
     private func extraNodes(_ f:EdenFrame)->[EdenNode] {
-        guard f.page=="bag",model.number("bag.can_write") != 0,model.number("bag.busy") == 0 else{return []}
-        let text=companionText("Sort pockets")
-        let units=text.reduce(0.0){$0 + (($1.unicodeScalars.first?.value ?? 0) > 0x2E80 ? 1.0 : 0.55)}
-        let width=min(160,max(140,units*20+56))
-        let r=CGRect(x:1120+max(0,f.canvasWidth-1240)-width/2,y:875,width:width,height:64)
-        return [
-            EdenNode(id:901020,data:["type":"image","src":"module:acnh/ui/capsule?w=\(Int(r.width))&h=\(Int(r.height))&c=fff1c3","on_tap":"apple.sort"],rect:r,clip:nil),
-            EdenNode(id:901021,data:["type":"label","text":text,"text_scale":4,"color":"#FF746144","align":"center"],rect:CGRect(x:r.midX,y:r.midY-10,width:0,height:0),clip:nil)
-        ]
+        guard f.page=="bag" else{return []}
+        func capsule(_ text:String,_ action:String,_ maxWidth:Double)->[EdenNode] {
+            let units=text.reduce(0.0){$0 + (($1.unicodeScalars.first?.value ?? 0) > 0x2E80 ? 1.0 : 0.55)}
+            let width=min(maxWidth,max(140,units*20+56))
+            let r=CGRect(x:1120+max(0,f.canvasWidth-1240)-width/2,y:875,width:width,height:64)
+            return [
+                EdenNode(id:901020,data:["type":"image","src":"module:acnh/ui/capsule?w=\(Int(r.width))&h=\(Int(r.height))&c=fff1c3","on_tap":action],rect:r,clip:nil),
+                EdenNode(id:901021,data:["type":"label","text":text,"text_scale":4,"color":"#FF746144","align":"center"],rect:CGRect(x:r.midX,y:r.midY-10,width:0,height:0),clip:nil)
+            ]
+        }
+        guard model.number("bag.card") == 0,model.number("ring.open") == 0 else{return []}
+        if model.number("bag.sorting") != 0 {
+            let total=max(1,model.number("bag.sort.total")),done=min(total,max(0,model.number("bag.sort.done")))
+            return capsule(String(format:companionText("Cancel sort %ld/%ld"),done,total),"apple.cancel",200)
+        }
+        guard model.number("bag.can_write") != 0,model.number("bag.busy") == 0 else{return []}
+        return capsule(companionText("Sort pockets"),"apple.sort",160)
     }
     private func renderNodes(_ f:EdenFrame)->[EdenNode] {var a:[EdenNode]=[];for n in f.nodes {if n.kind=="map"{a.append(contentsOf:mapNodes(n,f))};a.append(n)};a+=extraNodes(f);return a}
     private func assetKeys(_ nodes:[EdenNode],_ f:EdenFrame,wallpaper:String?)->[String] {
@@ -674,7 +684,8 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
         let name=n.action,payload=resolvedPayload(n,f)
         if name=="fac_pick"{local["@map_sel:hit"]=Double(payload);mapZoom=1;pinchStart=1;mapPan = .zero}
         if let group=n.data["select_group"] as? String {local["@sel:"+group]=Double(payload)}
-        if name=="apple.sort" { model.action("bag_sort",0);return }
+        if name=="apple.sort" { haptic("confirm");model.action("bag_sort",0);return }
+        if name=="apple.cancel" { haptic("tap");model.action("bag_cancel",0);return }
         guard let d=manifest.actions[name] else{return}
         if let enabled=d["enabled_bind"] as? String,f.bindings.number(enabled)==0{return}
         // enforce_gate: a point's value above its max refuses every action (the write drive's one-press-at-a-time gate).
@@ -952,6 +963,8 @@ private func edenLabelKey(_ text:String,_ scale:Double,_ color:Any?,_ weight:Str
     private func accessibilityLabel(_ n:EdenNode,_ f:EdenFrame)->String {
         if n.action.hasPrefix("tab."),let p=["tab.map":CompanionPage.map,"tab.bag":.bag,"tab.critters":.critters,"tab.diy":.diy,"tab.today":.today,"tab.phone":.phone][n.action]{return p.title}
         if n.action=="res_sel"{return model.text("res.\(n.payload).name",String(format:companionText("Resident %ld"),n.payload+1))}
+        if n.action=="apple.sort"{return companionText("Sort pockets")}
+        if n.action=="apple.cancel"{return companionText("Cancel sort")}
         return n.action
     }
 }

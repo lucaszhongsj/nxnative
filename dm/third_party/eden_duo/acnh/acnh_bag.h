@@ -126,6 +126,7 @@ bool BuildDirtyJournal(uint64_t journal,uint64_t total,
                        const std::array<uint8_t,32>& record,
                        std::vector<JournalWrite>& writes);
 
+/// category and kind are dense ranks (smaller first); id is the effective ItemParam id.
 struct SortKey { uint32_t category=0,kind=0;uint16_t id=0; };
 std::vector<std::pair<int,int>> BuildSortPlan(const Pockets& p,const std::array<SortKey,40>& keys);
 bool ApplyToPockets(const std::vector<Op>& ops,Pockets& pockets);
@@ -371,8 +372,10 @@ private:
     Request req;
     Drive drive;
     struct SortWork {
-        bool active=false;uint64_t personal=0;
-        std::vector<std::pair<int,int>> moves;size_t next=0;Pockets expect;
+        bool active=false, undo=false; uint64_t personal=0;
+        std::vector<std::pair<int,int>> moves; size_t next=0;
+        /// Swaps applied so far in order; a cancel reverses them from the back.
+        std::vector<std::pair<int,int>> done; Pockets expect;
     } sorting;
     bool native_can_use=false,native_can_close=false,native_open=false;
     int native_cursor=-1,native_count=0;
