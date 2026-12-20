@@ -216,4 +216,6 @@ This project is built on other people's work ([licenses](dm/third_party/README.m
 
 MIT ([LICENSE](LICENSE)). Third-party code keeps its own license ([dm/third_party](dm/third_party/README.md)).
 
+The Animal Crossing: New Horizons adaptations, feature patches and release packages added by lucaszhongsj in this fork are free to use; redistributing or reusing them requires keeping the "lucaszhongsj" credit and a link to this repository ([NOTICE](NOTICE)).
+
 The optional [Eden Duo companion](dm/third_party/eden_duo/NOTICES.txt) is GPL-3.0-or-later. A build that includes it is distributed under the requirements of GPL-3.0-or-later, with its corresponding source and the notices of its component files; the rest of the source tree stays MIT.
