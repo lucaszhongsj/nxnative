@@ -11,7 +11,8 @@ phone and DIY pages, and the 4:3 wide canvas `canvas_wide` 1440x1080 with its
 `rect_alt` rectangles, exactly as the 1.0.1 package ships them). The iPhone
 portrait adaptation lives in the renderer's scaling layer
 (`companion_layout.h`, `EdenCompanion.swift`) only: it never rewrites the
-manifest's data. The edits listed below are retained. Its own provenance,
+manifest's data. The local edits kept on top of upstream are recorded in
+`LOCAL_PATCHES.md`. Its own provenance,
 component licenses and historical modification notices are in `NOTICES.txt`;
 the exact upstream commits are in `UPSTREAM.json`.
 

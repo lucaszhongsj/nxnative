@@ -6,3 +6,5 @@
 "NookPhone" = "手机";
 "Resident %ld" = "居民 %ld";
 "Sort pockets" = "整理口袋";
+"Cancel sort %ld/%ld" = "取消整理 %ld/%ld";
+"Cancel sort" = "取消整理";

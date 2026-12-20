@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 #include "acnh_bag.h"
 #include "acnh_bcsv.h"
@@ -652,9 +653,13 @@ void Writer::Finish(int r, std::string m) {
 }
 
 int Writer::CardCode(uint64_t now) const {
-    if (DriveBusy()) // a request the game takes in about a second shows nothing; a longer drive the
-                     // card
-        return drive.start_ms && now - drive.start_ms >= CardAfterMs ? CardWorking : CardNone;
+    if (DriveBusy()) { // a request the game takes in about a second shows nothing; a longer drive the card
+        if (!sorting.active)
+            return drive.start_ms && now - drive.start_ms >= CardAfterMs ? CardWorking : CardNone;
+        // A sort paused by a closed gate shows that gate's card below; while it runs, nothing.
+        if (why.empty())
+            return CardNone;
+    }
     const bool recent = attempt_ms && now - attempt_ms < CardAttemptMs && !dismissed;
     if (!why.empty()) {
         const int c = CardOf(why);
@@ -707,7 +712,12 @@ bool Writer::Action(std::string_view name, int64_t arg, bool& handled) {
     };
     if(name=="bag_cancel"){
         bool busy=DriveBusy() || req.kind!=Kind::None;
-        sorting.active=false;req={};
+        if(sorting.active){
+            // unwind the swaps already applied; the sample loop finishes with Finish(1,"cancelled")
+            if(drive.state!=Drive::Idle)drive.cancelled=true;
+            sorting.undo=true;return true;
+        }
+        req={};
         if(drive.state!=Drive::Idle)drive.cancelled=true;
         if(busy)Finish(2,"cancelled");return true;
     }
@@ -1061,11 +1071,30 @@ void Writer::Sample(const EdenDsmodHostApi& host, const live::Guest& g, const li
             if(!SlotOf(v.p,r.a,sl) || v.p.ItemAt(sl.holder,sl.index)!=r.item)Finish(2,"item moved");
             else{drive={};drive.native_menu=true;drive.state=Drive::Open;drive.target=r.a;drive.item=r.item;drive.start_ms=now;}
         } else if(r.kind==Kind::Sort){
+            // Ranks come from the ItemParam table order, not compared as CRC32 hashes: the
+            // category and kind fields hold CRC32 of their enum labels, so a direct compare would
+            // order the groups by hash value. Unlisted categories/kinds and items without a table
+            // row follow the known ones, by effective id.
+            std::unordered_map<uint32_t,uint32_t> ui_rank,kind_rank;
+            if(catalog){
+                uint32_t ui=0,kind=0;
+                for(const auto& item:catalog->Items()){
+                    if(!ui_rank.contains(item.ui))ui_rank[item.ui]=ui++;
+                    if(!kind_rank.contains(item.kind))kind_rank[item.kind]=kind++;
+                }
+            }
             std::array<SortKey,40> keys{};
             for(int i=0;i<40;i++){
                 Slot sl;if(!SlotOf(v.p,i,sl))continue;
-                auto id=ItemId(v.p.ItemAt(sl.holder,sl.index));keys[i].id=id;
-                if(const auto *item=catalog ? catalog->FindItem(id) : nullptr){keys[i].category=item->ui;keys[i].kind=item->kind;}
+                const Item8 it=v.p.ItemAt(sl.holder,sl.index);
+                const uint16_t id=EffectiveId(it,v.wrap_color,v.tab1,v.tab4);keys[i].id=id;
+                keys[i].category=keys[i].kind=UINT32_MAX;
+                if(catalog && !IsEmpty(it)){
+                    if(const auto *item=catalog->FindItem(id)){
+                        if(const auto u=ui_rank.find(item->ui);u!=ui_rank.end())keys[i].category=u->second;
+                        if(const auto k=kind_rank.find(item->kind);k!=kind_rank.end())keys[i].kind=k->second;
+                    }
+                }
             }
             sorting={};sorting.moves=BuildSortPlan(v.p,keys);sorting.expect=v.p;sorting.personal=v.per;sorting.active=!sorting.moves.empty();
             if(!sorting.active)Finish(1,"");
@@ -1151,12 +1180,36 @@ void Writer::Sample(const EdenDsmodHostApi& host, const live::Guest& g, const li
                 Finish(2, "already held");
             } else if (vd.hold == Hold::No) {
                 Finish(2, vd.why); // the game's pocket menu has no Hold for it (rule from code)
+            } else if (vd.hold == Hold::Yes && !vd.class43 && tool_out) {
+                // a tool is already out: the 3 stores of EquipTool + SetItem and, when the player's
+                // tool record is readable, the tool cursor EquipTool would store (R+0x10), in one
+                // batch. No L press is sent, so the game plays no tool-change action on the screen.
+                if (!BuildEquip(v.p, r.a, v.comp_item, true, ops, w)) {
+                    Finish(2, w);
+                } else {
+                    if (v.rec) {
+                        const int32_t want = ToolCursorOf(sl);
+                        if (v.cursor_rec != want) {
+                            Op op;
+                            op.base = Op::Rec;
+                            op.off = RecCursorOff;
+                            op.size = 4;
+                            std::memcpy(op.expect.data(), &v.cursor_rec, 4);
+                            std::memcpy(op.value.data(), &want, 4);
+                            ops.push_back(op);
+                        }
+                    }
+                    if (Apply(v, ops))
+                        Finish(1, "");
+                    else
+                        Finish(3, "changed meanwhile");
+                }
             } else if (int first = -1; vd.hold == Hold::Yes && !vd.class43 && can_drive && v.rec &&
                                        v.req == 0 && ReqClassFor(v.p, r.a, first) != 0) {
-                // primary: the deferred tool request, taken by the game's own tool change on one L
-                // press (equip from empty hands and swap). The game takes the FIRST pocket item of
-                // the class: a later slot is swapped with that first one for the press and swapped
-                // back after
+                // empty hands: the deferred tool request, taken by the game's own tool change on
+                // one L press (the tool-out state is only entered by the game's own requests). The
+                // game takes the FIRST pocket item of the class: a later slot is swapped with that
+                // first one for the press and swapped back after
                 drive = {};
                 drive.target = r.a;
                 drive.item = it;
@@ -1164,14 +1217,6 @@ void Writer::Sample(const EdenDsmodHostApi& host, const live::Guest& g, const li
                 drive.req_first = first != r.a ? first : -1;
                 drive.start_ms = now;
                 drive.state = Drive::ReqSet;
-            } else if (vd.hold == Hold::Yes && !vd.class43 && tool_out) {
-                // the hand already shows a tool: the 3 stores of EquipTool + SetItem, instantly
-                if (!BuildEquip(v.p, r.a, v.comp_item, true, ops, w))
-                    Finish(2, w);
-                else if (Apply(v, ops))
-                    Finish(1, "");
-                else
-                    Finish(3, "changed meanwhile");
             } else if (can_drive) {
                 drive = {};
                 drive.target = r.a;
@@ -1190,12 +1235,48 @@ void Writer::Sample(const EdenDsmodHostApi& host, const live::Guest& g, const li
     }
 
     if(sorting.active){
-        if(!gates || v.per!=sorting.personal || v.p.raw!=sorting.expect.raw || v.p.tool!=sorting.expect.tool || v.p.link!=sorting.expect.link){sorting.active=false;Finish(2,"inventory changed");}
-        else if(sorting.next>=sorting.moves.size()){sorting.active=false;Finish(1,"");}
-        else{
-            auto [from,to]=sorting.moves[sorting.next];std::vector<Op> ops;std::string why_move;
-            if(!BuildMove(v.p,from,to,ops,why_move) || !Apply(v,ops) || !ApplyToPockets(ops,sorting.expect)){sorting.active=false;Finish(3,"changed meanwhile");}
-            else ++sorting.next;
+        const bool same_personal=v.per==sorting.personal;
+        const bool matches=v.p.raw==sorting.expect.raw && v.p.tool==sorting.expect.tool &&
+                           v.p.link==sorting.expect.link;
+        if(!same_personal || !matches){sorting={};Finish(2,"inventory changed");}
+        else if(gates){
+            // One batch holds up to five swaps whose stores do not overlap, leaving room for the
+            // journal ops Apply adds (at most six). A closed gate pauses the sort (the drive stays
+            // busy until it reopens) instead of aborting and leaving the pockets half sorted.
+            constexpr size_t MaxSwaps=5, JournalOps=6;
+            Pockets next=sorting.expect;
+            std::vector<Op> ops;
+            std::vector<std::pair<int,int>> applied;
+            bool failed=false;std::string fail_why;
+            while(applied.size()<MaxSwaps){
+                std::pair<int,int> mv;
+                if(sorting.undo){if(applied.size()>=sorting.done.size())break;mv=sorting.done[sorting.done.size()-1-applied.size()];}
+                else{if(sorting.next+applied.size()>=sorting.moves.size())break;mv=sorting.moves[sorting.next+applied.size()];}
+                std::vector<Op> one;std::string w;
+                if(!BuildMove(next,mv.first,mv.second,one,w)){failed=true;fail_why=w;break;}
+                bool overlap=false;
+                for(const Op& o:one){
+                    if(o.base!=Op::Personal){overlap=true;break;}
+                    for(const Op& p:ops)if(o.off<p.off+p.size && p.off<o.off+o.size){overlap=true;break;}
+                    if(overlap)break;
+                }
+                if(overlap){if(applied.empty()){failed=true;fail_why="overlap";}break;}
+                if(ops.size()+one.size()+JournalOps>EDEN_DSMOD_WRITE_BATCH_MAX_OPS)break;
+                if(!ApplyToPockets(one,next)){failed=true;fail_why="changed meanwhile";break;}
+                ops.insert(ops.end(),one.begin(),one.end());
+                applied.push_back(mv);
+            }
+            if(failed && applied.empty()){sorting={};Finish(3,fail_why);}
+            else if(applied.empty()){const bool cancelled=sorting.undo;sorting={};Finish(1,cancelled?"cancelled":"");}
+            else if(!Apply(v,ops)){sorting={};Finish(2,"inventory changed");}
+            else{
+                sorting.expect=next;
+                if(sorting.undo){for(size_t i=0;i<applied.size();i++)sorting.done.pop_back();}
+                else{sorting.next+=applied.size();sorting.done.insert(sorting.done.end(),applied.begin(),applied.end());}
+                if(sorting.undo?sorting.done.empty():sorting.next>=sorting.moves.size()){
+                    const bool cancelled=sorting.undo;sorting={};Finish(1,cancelled?"cancelled":"");
+                }
+            }
         }
     }
     if (!msg.empty() && !DriveBusy() && live::NowMs() - msg_ms > 5000)
@@ -1237,7 +1318,8 @@ void Writer::Sample(const EdenDsmodHostApi& host, const live::Guest& g, const li
     I("bag.busy",DriveBusy() || req.kind!=Kind::None);
     I("bag.result",result);
     I("bag.can_use",native_can_use);
-    I("bag.sort.total",sorting.moves.size());I("bag.sort.done",sorting.next);
+    I("bag.sorting",sorting.active ? 1 : 0);
+    I("bag.sort.total",sorting.moves.size());I("bag.sort.done",sorting.done.size());
     I("bag.native.open",native_open);I("bag.native.cursor",v.win_cursor);
     I("bag.native.slot",v.cursor);
     T("bag.native.token",v.cursor>=0 && v.cursor<40 ? ItemToken(slot_item[v.cursor]) : "");
