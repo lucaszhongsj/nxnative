@@ -109,3 +109,18 @@ Co-authored-by: …
 - **A general fix found on one game** takes the area where it lands and names the game in the body; `game` is for a change only that game sees.
 - **No kind prefix** (`fix:`, `feat:`, `ADD:`): the summary's verb says what kind of change it is, and the body says whether it fixes the cause or works around it.
 - **The body**, after a blank line, is as long as it needs. Lines of their own at the end: `Front-ends:` ([Following main](../frontends.md#following-main)), `Fixes #N` only when the push should close the issue, `Co-authored-by:`. A pull request taken in is named as `PR #N` in the first line or the body, where `dm/tools/triage_report.py` finds it.
+
+## 9. Branch names
+
+Name a branch `<type>/[<game>-]<topic>` in lowercase kebab-case. `type` is one of:
+
+| Type | Use |
+|---|---|
+| `upstream/` | A PR to `seedds/nxnative:main`: branch from `upstream/main`, one self-contained change, no fork-only files (ACNH features, QR images, `NOTICE`, README fork intro) |
+| `feat/` | A new feature for this fork's `release` branch |
+| `fix/` | A bug fix for this fork's `release` branch |
+| `docs/` | Documentation only |
+| `sync/` | Syncing or aligning upstream/branches |
+| `backup/` | A temporary snapshot before a history rewrite |
+
+Add a lowercase `<game>-` prefix inside `<topic>` only for a change that affects one game (for example `feat/acnh-edu-companion`, `upstream/acnh-picture-shape`); leave it out for general or multi-game changes. A date `YYYYMMDD` is used only in `sync/` and `backup/` branches. Keep one change per branch; delete merged feature branches, and delete `backup/` once it is no longer needed.
