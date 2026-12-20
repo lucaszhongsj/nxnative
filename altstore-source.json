@@ -1,0 +1,39 @@
+{
+  "name": "nxnative iOS · 集合啦！动物森友会",
+  "identifier": "com.lucaszhongsj.nxnative.ios",
+  "subtitle": "Switch games natively on iPhone / iPad",
+  "description": "《集合啦！动物森友会》等 Switch 游戏的 iPhone / iPad 原生未签名 IPA，基于 seedds/nxnative。 / Prebuilt unsigned IPAs for Switch games running natively on iPhone / iPad, based on seedds/nxnative.",
+  "iconURL": "https://raw.githubusercontent.com/lucaszhongsj/nxnative/release/assets/acnh-icon.png",
+  "website": "https://github.com/lucaszhongsj/nxnative",
+  "tintColor": "#5BBE6E",
+  "featuredApps": [
+    "org.nxnative.01006f8002326000"
+  ],
+  "apps": [
+    {
+      "name": "集合啦！动物森友会",
+      "bundleIdentifier": "org.nxnative.01006f8002326000",
+      "developerName": "lucaszhongsj",
+      "subtitle": "动森 3.0.3 · 60 fps · 全屏适配 · v1.4.0",
+      "localizedDescription": "《集合啦！动物森友会》3.0.3 中文版原生 iPhone / iPad 构建：60 fps、画面随横竖屏铺满、竖屏双排手柄布局、Eden Duo 竖屏伴随面板、切后台不再被终止。免签名 IPA，推荐 LiveContainer / AltStore / SideStore 安装。\n\nAnimal Crossing: New Horizons 3.0.3 (Chinese) natively on iPhone / iPad: 60 fps, full-screen fit with rotation, portrait two-row pad, Eden Duo companion panel, and no background termination since v1.4.0. Unsigned IPA for LiveContainer / AltStore / SideStore.",
+      "iconURL": "https://raw.githubusercontent.com/lucaszhongsj/nxnative/release/assets/acnh-icon.png",
+      "tintColor": "#5BBE6E",
+      "category": "games",
+      "screenshots": [],
+      "version": "3.0.3",
+      "versionDate": "2026-12-20T06:50:26Z",
+      "size": 1082656999,
+      "versions": [
+        {
+          "version": "3.0.3",
+          "date": "2026-12-20T06:50:26Z",
+          "localizedDescription": "v1.4.0：修复 iPhone 切到后台后被系统终止；ACNH 3.0.3 中文版，60 fps，全屏适配，LiveContainer 可用。 / v1.4.0: fixes background termination on iPhone; ACNH 3.0.3 Chinese, 60 fps, full-screen fit, LiveContainer friendly.",
+          "downloadURL": "https://github.com/lucaszhongsj/nxnative/releases/download/acnh-v1.4.0/AnimalCrossingNewHorizons_v1.4.0.ipa",
+          "size": 1082656999,
+          "minOSVersion": "26.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

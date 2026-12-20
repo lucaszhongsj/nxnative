@@ -11,6 +11,8 @@
 >
 > **下载 / Downloads：** [Releases](https://github.com/lucaszhongsj/nxnative/releases)　·　**反馈 / Feedback：** [Issues](https://github.com/lucaszhongsj/nxnative/issues)
 >
+> **订阅源 / Source（AltStore · SideStore · LiveContainer）：** `https://raw.githubusercontent.com/lucaszhongsj/nxnative/release/altstore-source.json`
+>
 > 本仓库不包含任何游戏文件；请使用自己转储的游戏与密钥。上游致谢与完整文档见下方。  
 > *Personal fork of [seedds/nxnative](https://github.com/seedds/nxnative) for prebuilt, unsigned iPhone / iPad IPAs. All upstream features are kept; fork-specific changes live on the `release` branch. No game files are included.*
 
