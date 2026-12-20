@@ -1,0 +1,14 @@
+Attribution Notice
+
+The Animal Crossing: New Horizons iPhone adaptation, feature patches, build
+and release scripts, and prebuilt release packages added by lucaszhongsj in
+this fork are free to use.
+
+If you redistribute, publish, or reuse those modifications or packages, you
+must keep the name "lucaszhongsj" and a link to
+https://github.com/lucaszhongsj/nxnative in the accompanying documentation,
+credits, or release notes.
+
+This notice applies only to lucaszhongsj's own contributions and release
+packages. Upstream code remains under the MIT License in LICENSE, and
+third-party components remain under their own licenses in dm/third_party.
