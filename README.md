@@ -64,6 +64,7 @@ These Switch 2 games have passed Mac gameplay testing. Build them from a [`.nup`
 - [Star Wars Outlaws](dm/games/0400FED0215A4000/README.md)
 - [Stellar Blade Complete Edition](dm/games/0400341027E14000/README.md)
 - [Super Mario Bros. Wonder – Nintendo Switch 2 Edition + Meetup in Bellabel Park](dm/games/040015100B514001/README.md)
+- [Super Mario Galaxy 2 – Nintendo Switch 2 Edition](dm/games/0400FD8022DAA000/README.md)
 - [Super Mario Odyssey](dm/games/0400000000010000/README.md)
 - [Super Mario Party Jamboree – Nintendo Switch 2 Edition + Jamboree TV](dm/games/0400965017338001/README.md)
 - [The Adventures of Elliot: The Millennium Tales](dm/games/0400B6302227E000/README.md)
@@ -213,3 +214,7 @@ This project is built on other people's work ([licenses](dm/third_party/README.m
 ## License
 
 MIT ([LICENSE](LICENSE)). Third-party code keeps its own license ([dm/third_party](dm/third_party/README.md)).
+
+The Animal Crossing: New Horizons adaptations, feature patches and release packages added by lucaszhongsj in this fork are free to use; redistributing or reusing them requires keeping the "lucaszhongsj" credit and a link to this repository ([NOTICE](NOTICE)).
+
+The optional [Eden Duo companion](dm/third_party/eden_duo/NOTICES.txt) is GPL-3.0-or-later. A build that includes it is distributed under the requirements of GPL-3.0-or-later, with its corresponding source and the notices of its component files; the rest of the source tree stays MIT.

@@ -31,6 +31,23 @@ void dm_gamepad_inactive(void);
 #import "DmRotation.h"
 #include "ios_audio_channels.h"
 
+// SwiftUI's companion (ACNHCompanion.swift): a hosting controller for the game's data-driven interface. Only a build whose profile has companion.json
+// defines DM_COMPANION (build_ipa.sh) and compiles the renderer, so nothing refers to this symbol in the other games' apps.
+#if DM_COMPANION
+extern void *dm_companion_view_controller(void);
+void dm_companion_ui_state(int physical, int presented);   // ACNHCompanion.swift: controller in use, band's presentation
+void dm_companion_ui_dock_insets(double left, double right, double bottom);   // the band's parts under the safe area
+#endif
+
+static void companion_tap_changed(void);
+// DmGamepad.m: the pad was laid out or Tap mode switched. The root lays out again so the companion shows only in Tap mode
+// (a 3D layout hides it entirely). Always defined, so a build without the renderer still links the pad.
+void dm_companion_ui_layout_changed(void) {
+#if DM_COMPANION
+    companion_tap_changed();
+#endif
+}
+
 void front_ios_boot(void);
 int front_ios_boot_ok(void);
 const char *front_ios_boot_message(void);   // main.m: why a build that keeps the game files off the IPA found none usable (NULL = the generic hint)
@@ -80,6 +97,7 @@ static UILabel *front_ios_fps_label(void);
 }
 @end
 static void tv_attach(void);
+static UIWindow *g_tv;   // the TV scene's window while one shows the picture (tv_attach)
 
 @interface DmRootView : UIView
 @end
@@ -99,6 +117,8 @@ static void tv_attach(void);
 
 @interface DmRootVC : UIViewController
 @property (nonatomic, strong) DmGameView *game;
+@property (nonatomic, strong) UIView *companion;   // under the pad, in the band a split gives it (DmLayout.h dm_layout): shown in Tap mode only
+@property (nonatomic, strong) UIViewController *companionVC;   // owns the SwiftUI companion; the view alone would let the controller go
 @property (nonatomic, strong) UIView *pad;
 @property (nonatomic, strong) UILabel *fps;
 @property (nonatomic) BOOL launched;
@@ -107,6 +127,8 @@ static void tv_attach(void);
 @property (nonatomic) CGFloat pictureScale, pictureX, pictureY;
 @property (nonatomic) BOOL partiallyOpen;   // an iPhone Duo's hinge half open (UIHingeInteraction, iOS 27.1)
 @property (nonatomic) NSInteger hingeStatus;
+@property (nonatomic) BOOL shapeAuto;   // the picture follows the phone turning (dm_picture_shape_request)
+@property (nonatomic) uint32_t lastShapeX1000, lastPixelW, lastPixelH;   // the shape (x1000) and view pixels last requested
 @property (nonatomic, copy) NSString *layoutLog;   // the last layout line logged
 #if __has_include(<UIKit/UIHingeInteraction.h>)
 - (void)hingeChanged:(UIHinge *)hinge API_AVAILABLE(ios(27.1));
@@ -115,6 +137,7 @@ static void tv_attach(void);
 - (void)showFPS:(BOOL)on;
 @end
 static DmRootVC *g_root;
+static void companion_tap_changed(void) { if (g_root) [g_root.view setNeedsLayout]; }
 static CGFloat picture_number(const char *value, CGFloat fallback) {
     if (!value || !*value) return fallback;
     char *end;
@@ -141,6 +164,10 @@ static void launcher_done(void) { [g_root startGame]; }
             [weakSelf hingeChanged:update.hinge];
         }]];
     }
+#endif
+#if DM_COMPANION
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appStateChanged:) name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appStateChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
 #endif
     front_ios_power_watch();
     front_ios_notify_setup();
@@ -190,6 +217,24 @@ static void launcher_done(void) { [g_root startGame]; }
     front_hud_env();   // apply the Play selection before the device check and game view (GitHub issue #840)
     const char *dev = front_ios_device_check();
     if (dev) { dm_session_events_end_boot_failed(); [self showHint:[NSString stringWithFormat:@"This device is not supported.\n%s", dev]]; return; }   // the host does not start
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+    {   // Picture shape requested by the front end: a 19.5:9 phone asks for the upper half's shape standing up (0.92) and its wide shape lying down (2.17).
+        // The host carries the shape into the game and the present reports it back through front_picture_shape, which lays the views out.
+        CGSize sz = self.view.window ? self.view.window.bounds.size : UIScreen.mainScreen.bounds.size;
+        UIWindowScene *scene = self.view.window.windowScene;
+        BOOL portrait = scene ? UIInterfaceOrientationIsPortrait(scene.interfaceOrientation) : sz.height > sz.width;
+        if (!portrait && sz.width < sz.height) sz = CGSizeMake(sz.height, sz.width);
+        if (portrait && sz.width > sz.height) sz = CGSizeMake(sz.height, sz.width);
+        float r = dm_picture_shape_auto(sz);
+        if (r > 0) {
+            CGFloat sc = self.view.window ? self.view.window.screen.nativeScale : UIScreen.mainScreen.nativeScale;
+            uint32_t pw = (uint32_t)(sz.width * sc), ph = (uint32_t)(sz.height * sc);
+            self.shapeAuto = YES; self.lastShapeX1000 = (uint32_t)(r * 1000); self.lastPixelW = pw; self.lastPixelH = ph;
+            dm_picture_shape_request(r, pw, ph);
+            LOG("front end: picture shape auto: window %.0fx%.0f points (%s) -> %.3f, %ux%u pixels", sz.width, sz.height, portrait ? "standing" : "lying down", r, pw, ph);
+        }
+    }
+#endif
     dm_rotation_set(NULL);   // the launcher's pick (Play put it in the environment), a saved one with DM_LAUNCHER=0, or an env file's
     const char *custom = getenv("DM_VIEWPORT_CUSTOM");
     self.customPicture = custom && atoi(custom) != 0;
@@ -204,6 +249,19 @@ static void launcher_done(void) { [g_root startGame]; }
     if (getenv("DM_METAL_HUD") && atoi(getenv("DM_METAL_HUD"))) { g_layer.developerHUDProperties = @{@"mode": @"default"}; LOG("front end: Metal performance HUD on (DM_METAL_HUD)"); }   // Apple's HUD over the game: frame rate, frame and GPU time, memory
     else if (front_ios_hud_enabled_from_saved_choice()) g_layer.developerHUDProperties = @{@"mode": @"disabled"};   // the launcher switched off a HUD enabled by the saved choice
     dm_haptics_apple_init();
+#if DM_COMPANION
+    // The band under the picture in a split (DmLayout.h dm_layout): the SwiftUI companion's view. Hidden while there is no split or
+    // the layout is not Tap (a 3D pad hides it entirely): only Tap mode shows the panel. The companion takes its own touches; the
+    // pad keeps the ones that land on a key (DmGamepad.m hitTest).
+    UIViewController *companionVC = (__bridge_transfer UIViewController *)dm_companion_view_controller();
+    self.companionVC = companionVC;
+    self.companion = companionVC.view;
+    self.companion.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
+    self.companion.hidden = YES;
+    [self addChildViewController:companionVC];   // a child, not only a subview: SwiftUI's appearance callbacks and safe-area propagation follow containment
+    [self.view addSubview:companionVC.view];
+    [companionVC didMoveToParentViewController:self];
+#endif
     self.pad = dm_gamepad_view(self.view.bounds);
     self.pad.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:self.pad];
@@ -219,6 +277,16 @@ static void launcher_done(void) { [g_root startGame]; }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect b = self.view.bounds; if (!self.game) return;
+    if (self.shapeAuto && !g_tv) {   // the picture takes the area's shape now (a phone that turned); the host applies it at the game's frame boundary
+        float a = dm_picture_shape_auto(b.size);
+        CGFloat sc = self.view.window ? self.view.window.screen.nativeScale : UIScreen.mainScreen.nativeScale;
+        uint32_t pw = (uint32_t)(b.size.width * sc), ph = (uint32_t)(b.size.height * sc), ax = (uint32_t)(a * 1000);
+        if (a > 0 && (ax != self.lastShapeX1000 || pw != self.lastPixelW || ph != self.lastPixelH)) {
+            self.lastShapeX1000 = ax; self.lastPixelW = pw; self.lastPixelH = ph;
+            dm_picture_shape_request(a, pw, ph);
+            LOG("front end: shape auto follows the view: %.4f, %ux%u pixels", a, pw, ph);
+        }
+    }
     CGRect division = CGRectNull;   // an iPhone Duo's fold, as UIKit reports it (iOS 27.1)
     NSMutableArray<NSString *> *regionLog = [NSMutableArray array];
 #if __has_include(<UIKit/UIHingeInteraction.h>)
@@ -237,18 +305,50 @@ static void launcher_done(void) { [g_root startGame]; }
     if (!onTV && self.customPicture)
         layout = dm_layout_custom_picture(layout, b, self.pictureScale, self.pictureX, self.pictureY);
     if (!onTV) self.game.frame = layout.game;
+#if DM_COMPANION
+    // Only Tap mode shows the companion: a 3D pad hides it entirely (the band keeps no wallpaper of its own).
+    self.companion.frame = layout.separated ? layout.controls : CGRectZero;
+    self.companion.hidden = !layout.separated || !dm_pad_tap();
+#endif
     layout.topSafeOnly = duoPortrait;
     NSString *line = [NSString stringWithFormat:@"%@, hinge %ld%s, divisions %@, picture %@, controls %@", onTV ? @"pad only (picture on the TV)" : layout.separated ? @"split" : layout.customPicture ? @"overlay, Custom" : @"overlay",
                       (long)self.hingeStatus, self.partiallyOpen ? " (half open)" : "", regionLog, NSStringFromCGRect(layout.game), NSStringFromCGRect(layout.controls)];
     if (![line isEqualToString:self.layoutLog]) { self.layoutLog = line; LOG("front end: layout %s", line.UTF8String); }
     self.pad.frame = b;
     dm_gamepad_arrange(self.pad, layout);
-    if (self.fps) {   // the top row's free stretch: right of DmGamepad.m's L3 key (102 + 17 of its units from the safe edge), level with − / + (22 units down); u is its unit
+#if DM_COMPANION
+    if (self.companionVC) {   // the renderer follows the band's presentation (and stops sampling while it is hidden), and lays its content out of the safe area
+        BOOL physical = dm_gamepad_controller_connected();
+        BOOL presented = layout.separated && dm_pad_tap() && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        dm_companion_ui_state(physical, presented);
+        if (layout.separated) {
+            CGRect safe = UIEdgeInsetsInsetRect(b, self.view.safeAreaInsets);
+            dm_companion_ui_dock_insets(MAX(0, CGRectGetMinX(safe) - CGRectGetMinX(layout.controls)),
+                                        MAX(0, CGRectGetMaxX(layout.controls) - CGRectGetMaxX(safe)),
+                                        MAX(0, CGRectGetMaxY(layout.controls) - CGRectGetMaxY(safe)));
+        } else {
+            dm_companion_ui_dock_insets(0, 0, 0);
+        }
+    }
+#endif
+    if (self.fps) {   // the top row's free stretch: right of DmGamepad.m's L3 key (130 of its units), level with − / + and the menu gear (dm_gamepad_top_row_y)
         CGRect s = CGRectIntersection(layout.controls, UIEdgeInsetsInsetRect(b, gameInsets));
         CGFloat u = layout.separated ? MIN(MIN(s.size.height / 430.0, s.size.width / 700.0), 1.3) : MIN(b.size.height / 430.0, 1.3);
-        self.fps.frame = CGRectMake(floor(CGRectGetMinX(s) + 130 * u), floor(CGRectGetMinY(s) + 22 * u - 11), 64, 22);
+        CGFloat rowY = CGRectGetMinY(s) + 22 * u;
+        if (layout.separated) rowY = dm_gamepad_top_row_y(self.pad, rowY);
+        self.fps.frame = CGRectMake(floor(CGRectGetMinX(s) + 130 * u), floor(rowY - 11), 64, 22);
     }
 }
+#if DM_COMPANION
+- (void)appStateChanged:(NSNotification *)note {   // the panel stops sampling while the app is in the background; the band is laid out again on return
+    if (!self.companionVC) return;
+    BOOL physical = dm_gamepad_controller_connected();
+    // The notification says which transition happened: applicationState may still read Active when WillResignActive arrives.
+    BOOL active = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+    dm_companion_ui_state(physical, active && dm_pad_tap() && !CGRectIsEmpty(self.companion.frame));
+    [self.view setNeedsLayout];
+}
+#endif
 - (void)showFPS:(BOOL)on {   // the frame-rate counter: DM_SHOW_FPS at Play, then the in-game menu
     if (on && !self.fps) { self.fps = front_ios_fps_label(); [self.view addSubview:self.fps]; [self.view setNeedsLayout]; }   // above the pad, which hides while a controller is connected
     self.fps.hidden = !on;
@@ -313,7 +413,7 @@ void dm_rotation_set(const char *value) {
 - (void)viewDidLoad { [super viewDidLoad]; self.view.backgroundColor = UIColor.blackColor; }
 - (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; for (UIView *v in self.view.subviews) v.frame = dm_aspect_fit(self.view.bounds, g_picture_aspect); }
 @end
-static UIWindow *g_tv; static int g_tv_mode_was = -1;
+static int g_tv_mode_was = -1;
 static void tv_attach(void) {
     DmGameView *v = g_root.game; if (!g_tv || !v || v.superview == g_tv.rootViewController.view) return;
     // at most 1080p: the game renders 1080p docked, and a 4K drawable only adds an upscale and a 4K stream (an AirPlay TV showed black, the GPU went from 15 to 60 ms a frame).
@@ -591,7 +691,11 @@ void front_program_handoff(int index, const char *name) {   // front.h; on the g
     else if (err) LOG("[RED] front end: the notification for program %d could not be scheduled: %s", index, err.localizedDescription.UTF8String);
     else LOG("front end: \"Starting %s\" shown, notification for program %d scheduled", nm.UTF8String, index);
 }
-void front_run(void (*guest)(void)) { guest(); }   // Already on main.m's big-stack thread
+void front_run(void (*guest)(void)) {   // Already on main.m's big-stack thread
+    void dm_companion_host_ready(void);
+    dm_companion_host_ready();   // the guest modules are loaded: the companion reader can now answer main's base, size and build ID
+    guest();
+}
 
 // The account applet offers only choices allowed by the host. Native actions keep
 // the choice with the player, including creation, skip and cancellation.

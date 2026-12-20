@@ -789,9 +789,7 @@ static void ft_add(const tex_t *t) {
         t->d.samples > 1 || (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS) ||
         (t->d.format >= 0x31 && t->d.format <= 0x36) ||
         (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_VIDEO_DECODE))) return;
-    int bw = 0, bh = 0;
-    int bc = nvn_fmt_bpb(t->d.format, &bw, &bh) && (bw > 1 || bh > 1);
-    if ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && !bc) return;   // uncompressed shader images keep GPU ownership
+    // An uncompressed IMAGE texture is registered too: the CPU may fill one that is only sampled. Whether the GPU owns it is asked when its pages were written (mtl_tex_cpu_rewritten).
     flush_tex *f = calloc(1, sizeof *f);
     if (!f) die("flush_tex allocation failed");
     f->mem = t->mem; f->size = t->L.size; f->t = *t; f->stamp = nvn_dirty_now();
@@ -4007,6 +4005,21 @@ static const int *present_crop(const int win[4], int tw, int th, int lc[4]) {
     }
     return lc;
 }
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+// The picture of a window that holds every shape (loader.c picture shape request): the state page's +0x68 / +0x6c name the window, +0x64 / +0x48 the
+// picture's output at the window's origin. The game's own crop then names part of the full-shape picture (a console mode change moves it), while the
+// present shows the picture itself. 0: no union, or the rectangle does not fit the texture (the game's own crop stands)
+static int screen_picture(int r[4], int tw, int th) {
+    if (!dm_fps_state) return 0;
+    uint32_t uw, uh, ow, oh;
+    memcpy(&uw, dm_fps_state + 0x68, 4); memcpy(&uh, dm_fps_state + 0x6c, 4);
+    if (!uw || !uh) return 0;
+    memcpy(&ow, dm_fps_state + 0x64, 4); memcpy(&oh, dm_fps_state + 0x48, 4);
+    if (!ow || !oh || (int)ow > tw || (int)oh > th) { mtl_present_picture(0, 0); return 0; }
+    mtl_present_picture(ow, oh);
+    r[0] = 0; r[1] = 0; r[2] = (int)ow; r[3] = (int)oh; return 1;
+}
+#endif
 NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     win_t *o = (win_t *)w; o->presents++;
     if (o->offscreen) return;   // dropped (nvnWindowInitialize)
@@ -4049,6 +4062,9 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
     if (idx >= 0 && idx < o->ntex && idx < 4) {   // enqueue only, return immediately
         presented = 1;
         const tex_t *t = CTX(o->tex[idx]); int lc[4]; const int *crop = present_crop(o->crop, (int)t->d.width, (int)t->d.height, lc);
+#if DM_GAME_PICTURE_SHAPE_FOLLOW
+        int pc[4]; if (screen_picture(pc, (int)t->d.width, (int)t->d.height)) crop = pc;
+#endif
         queue_t *queue = (queue_t *)q;
         int origin_ll = o->origin_ll;
         if (origin_ll < 0) {
