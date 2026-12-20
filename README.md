@@ -1,5 +1,19 @@
 # nxnative
 
+> **中文导语 / About this fork**
+>
+> 这是对 [seedds/nxnative](https://github.com/seedds/nxnative) 的个人维护分支，面向 iPhone / iPad 的自用与分享，提供预先构建好的未签名 IPA（主要是 **《集合啦！动物森友会》**）。上游功能全部保留，本分支在 `release` 上追加：
+>
+> - 《集合啦！动物森友会》中文展示名与 60 fps 构建
+> - 画面在横竖屏切换时铺满屏幕，竖屏使用双排手柄布局，并带 Eden Duo 竖屏伴随面板
+> - iOS 进入后台时释放存档目录与 GPU 管线归档的文件锁，切到其他 App 再回来不再被系统终止（v1.4.0）
+> - LiveContainer 友好的未签名 IPA 与中英双语发布说明
+>
+> **下载 / Downloads：** [Releases](https://github.com/lucaszhongsj/nxnative/releases)　·　**反馈 / Feedback：** [Issues](https://github.com/lucaszhongsj/nxnative/issues)
+>
+> 本仓库不包含任何游戏文件；请使用自己转储的游戏与密钥。上游致谢与完整文档见下方。  
+> *Personal fork of [seedds/nxnative](https://github.com/seedds/nxnative) for prebuilt, unsigned iPhone / iPad IPAs. All upstream features are kept; fork-specific changes live on the `release` branch. No game files are included.*
+
 Play your own Nintendo Switch and Switch 2 games natively on Apple silicon Macs, iPhone and iPad. One script packs your game into a Mac app or an unsigned IPA that you sideload.
 
 It is not an emulator: the game's own code runs directly on the Apple chip, with Switch graphics rebuilt on Metal. Nothing from any game is in this repository, and the project is not affiliated with Nintendo or any game publisher.
